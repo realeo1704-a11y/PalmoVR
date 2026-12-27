@@ -114,6 +114,7 @@ XrResult xrPollEvent(XrInstance, XrEventDataBuffer* e) {
   if (!extraEvents.empty()) {
     int k = extraEvents.front(); extraEvents.pop_front();
     if (k == 1) ((XrEventDataInteractionProfileChanged*)e)->type = XR_TYPE_EVENT_DATA_INTERACTION_PROFILE_CHANGED;
+    else if (k == 3) { auto* r = (XrEventDataDisplayRefreshRateChangedFB*)e; r->type = XR_TYPE_EVENT_DATA_DISPLAY_REFRESH_RATE_CHANGED_FB; r->next = nullptr; r->fromDisplayRefreshRate = 72; r->toDisplayRefreshRate = 90; }
     else { auto* r = (XrEventDataReferenceSpaceChangePending*)e; r->type = XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING; r->referenceSpaceType = XR_REFERENCE_SPACE_TYPE_LOCAL; }
     return XR_SUCCESS;
   }
@@ -192,7 +193,8 @@ static XrResult mLR(XrPassthroughLayerFB) { layerOn = true; return XR_SUCCESS; }
 static XrResult mLP(XrPassthroughLayerFB) { layerOn = false; return XR_SUCCESS; }
 static float asked = 0;
 static XrResult mER(XrSession, uint32_t cap, uint32_t* n, float* r) { const float v[4] = {72, 80, 90, 120}; *n = 4; for (uint32_t i = 0; i < cap; i++) r[i] = v[i]; return XR_SUCCESS; }
-static XrResult mRR(XrSession, float r) { asked = r; return XR_SUCCESS; }
+// Come il Quest vero: prima del focus la richiesta e' accettata ma non ha effetto.
+static XrResult mRR(XrSession, float r) { if (cur == XR_SESSION_STATE_FOCUSED) { asked = r; extraEvents.push_back(3); } return XR_SUCCESS; }
 XrResult xrGetInstanceProcAddr(XrInstance, const char* n, PFN_xrVoidFunction* f) {
   struct { const char* n; PFN_xrVoidFunction f; } t[] = {{"xrGetOpenGLESGraphicsRequirementsKHR", (PFN_xrVoidFunction)mReq}, {"xrCreateHandTrackerEXT", (PFN_xrVoidFunction)mCreateHT}, {"xrDestroyHandTrackerEXT", (PFN_xrVoidFunction)mDestroyHT}, {"xrLocateHandJointsEXT", (PFN_xrVoidFunction)mJoints},
     {"xrCreatePassthroughFB", (PFN_xrVoidFunction)mCP}, {"xrDestroyPassthroughFB", (PFN_xrVoidFunction)mDP}, {"xrPassthroughStartFB", (PFN_xrVoidFunction)mStart}, {"xrPassthroughPauseFB", (PFN_xrVoidFunction)mPause}, {"xrCreatePassthroughLayerFB", (PFN_xrVoidFunction)mCL},

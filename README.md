@@ -20,10 +20,10 @@ C'è anche un segreto. Riguarda la luna.
 
 ## Installare
 
-Scarica `palmo-0.1.0.apk` dalle [Releases](../../releases), poi con SideQuest oppure:
+Scarica `palmo-0.1.1.apk` dalle [Releases](../../releases), poi con SideQuest oppure:
 
 ```
-adb install -r palmo-0.1.0.apk
+adb install -r palmo-0.1.1.apk
 ```
 
 Nel visore: Libreria → Origini sconosciute → **Palmo**. Serve la modalità sviluppatore.
@@ -51,9 +51,12 @@ Si gioca da seduti o in piedi, senza spostamenti artificiali: non dà nausea. Il
 | Grafica | vista nel browser (WebGL2) e su Android (emulatore) | ✅ |
 | Strato OpenXR (due occhi, controller, mani, vibrazione, passthrough, pausa, ricentraggio, uscita) | contro un runtime finto che controlla ogni chiamata | ✅ |
 | Installazione, avvio, tocco, pausa e ripresa dell'APK | emulatore Android 14, modalità schermo | ✅ |
-| **Su un Quest vero** | – | ❌ **non ancora** |
+| Quest 3S: avvio, immagine nei due occhi, partita vera | sul visore, giocata da una persona | ✅ |
+| Quest 3S: 72 Hz senza fotogrammi persi | misurato con la 0.1.0, a visore fermo | ✅ |
+| Quest 3S: 90 Hz (richiesti dalla 0.1.1) | – | ❌ **non ancora misurati** |
+| Quest 2, 3, Pro | – | ❌ **non ancora** |
 
-Da verificare sul visore: fluidità (l'obiettivo è 90 Hz), dimensioni e distanze a portata di mano, precisione del pizzico, passthrough.
+Da misurare sul visore: 90 Hz durante il gioco, distanze a portata di mano, precisione del pizzico, passthrough. Il gioco scrive un piccolo diario nel log (`adb logcat -s PALMO`): quando vede le mani, cosa prendono e cosa mancano.
 
 ## Com'è fatto
 

@@ -2,6 +2,7 @@
 
 #include <GLES3/gl3.h>
 
+#include <cstdarg>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -50,7 +51,7 @@ PFN_xrCreateHandTrackerEXT pCreateHandTracker = nullptr;
 PFN_xrDestroyHandTrackerEXT pDestroyHandTracker = nullptr;
 PFN_xrLocateHandJointsEXT pLocateJoints = nullptr;
 
-bool hasPass = false, passOn = false;
+bool hasPass = false, passOn = false, hasRate = false;
 XrPassthroughFB pass = XR_NULL_HANDLE;
 XrPassthroughLayerFB passLayer = XR_NULL_HANDLE;
 PFN_xrPassthroughStartFB pPassStart = nullptr;
@@ -63,6 +64,14 @@ PFN_xrDestroyPassthroughLayerFB pLayerDestroy = nullptr;
 void logf(const char* fmt, long long v = 0) {
   char b[256];
   std::snprintf(b, sizeof b, fmt, v);
+  if (plat.log) plat.log(b);
+}
+void diary(const char* fmt, ...) {
+  char b[256];
+  va_list a;
+  va_start(a, fmt);
+  std::vsnprintf(b, sizeof b, fmt, a);
+  va_end(a);
   if (plat.log) plat.log(b);
 }
 bool ok(XrResult r, const char* what) {
@@ -303,6 +312,41 @@ void sendHaptics(Game& g) {
   }
 }
 
+// Diario nel log per la messa a punto sul visore: quando le mani si vedono, cosa prendono e cosa mancano.
+void writeDiary(const Game& g, const FrameInput& in, XrDuration period) {
+  static const char* const KIND[] = {"niente", "pianeta", "sole", "luna", "nuvola", "meteora", "anello"};
+  static const char* const SRC[] = {"assente", "controller", "mano nuda"};
+  static int src[2] = {0, 0}, kind[2] = {K_NONE, K_NONE};
+  static bool held[2] = {false, false}, room = false;
+  static float since[2] = {0, 0}, clock = 0, report = 0, seen[2] = {0, 0};
+  clock += in.dt;
+  for (int s = 0; s < 2; s++) {
+    const Hand& h = g.hand[s];
+    const char* side = s ? "destra" : "sinistra";
+    const int now = !h.active ? 0 : h.joints ? 2 : 1;
+    if (now) seen[s] += in.dt;
+    if (now != src[s]) { src[s] = now; diary("%s: %s", side, SRC[now]); }
+    if (h.held && !held[s]) {
+      float best = 9; int near = K_NONE;
+      auto to = [&](int k, V3 c, float r) { float d = len(h.p - c) - r; if (d < best) { best = d; near = k; } };
+      to(K_PLANET, g.planetPos, g.R());
+      to(K_SUN, g.toWorld(g.sunP), g.R() * .26f);
+      to(K_MOON, g.toWorld(g.moonP), g.R() * .20f);
+      for (const Cloud& c : g.cloud) to(K_CLOUD, g.toWorld(c.p), g.R() * .42f);
+      to(K_RING, g.ringWorld(), g.R() * .24f);
+      if (h.kind != K_NONE) diary("%s prende: %s, a %.0f cm dagli occhi", side, KIND[h.kind], len(h.p - in.headPos) * 100);
+      else if (room == g.wantRoom) diary("%s a vuoto: %s a %.1f cm dalla mano, a %.0f cm dagli occhi", side, KIND[near], best * 100, len(h.p - in.headPos) * 100);
+      since[s] = clock; kind[s] = h.kind;
+    } else if (!h.held && held[s] && kind[s] != K_NONE) diary("%s lascia: %s dopo %.2f s%s", side, KIND[kind[s]], clock - since[s], h.active ? "" : " (mano persa)");
+    held[s] = h.held;
+  }
+  if (room != g.wantRoom) { room = g.wantRoom; diary("stanza: %d", room); }
+  if ((report += in.dt) >= 10) {
+    diary("stato: %.0f Hz, vita %.0f%%, alberi %d, villaggi %d, meteore %d, impatti %d, scala %.2f, razzo %d, mani viste %.0f%%/%.0f%%", period > 0 ? 1e9 / (double)period : 0., g.lifeAvg * 100, g.trees, (int)g.villages.size(), g.caught, g.impacts, g.scale, g.rocketPhase, seen[0] / report * 100, seen[1] / report * 100);
+    report = seen[0] = seen[1] = 0;
+  }
+}
+
 bool renderEye(Eye& e, Game& g, const XrView& v) {
   uint32_t i = 0;
   XrSwapchainImageAcquireInfo ai{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
@@ -341,7 +385,7 @@ bool setup() {
   for (const char* s : use) if (!has(s)) { std::string m = std::string("OpenXR: manca ") + s; logf(m.c_str()); return false; }
   hasHands = has(XR_EXT_HAND_TRACKING_EXTENSION_NAME);
   hasPass = has(PALMO_EXT_PASSTHROUGH);
-  const bool hasRate = has(PALMO_EXT_REFRESH);
+  hasRate = has(PALMO_EXT_REFRESH);
   if (hasHands) use.push_back(XR_EXT_HAND_TRACKING_EXTENSION_NAME);
   if (hasPass) use.push_back(PALMO_EXT_PASSTHROUGH);
   if (hasRate) use.push_back(PALMO_EXT_REFRESH);
@@ -398,7 +442,6 @@ bool setup() {
     } else hasHands = false;
   }
   if (hasPass) createPassthrough();
-  if (hasRate) requestRefreshRate();
   return true;
 }
 
@@ -430,9 +473,10 @@ bool xrPoll(Game& g) {
           setPassthrough(false);
           ok(xrEndSession(session), "xrEndSession");
           g.save();
-        } else if (state == XR_SESSION_STATE_FOCUSED && !everFocused) {
+        } else if (state == XR_SESSION_STATE_FOCUSED) {
+          if (hasRate) requestRefreshRate();  // chiesta prima del focus, il Quest la ignora e resta a 72 Hz
+          if (!everFocused) recenterIn = 3;  // ora la testa e' davvero dentro il visore
           everFocused = true;
-          recenterIn = 3;  // ora la testa e' davvero dentro il visore
         } else if (state == XR_SESSION_STATE_EXITING || state == XR_SESSION_STATE_LOSS_PENDING) return false;
         break; }
       case XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING:
@@ -444,6 +488,10 @@ bool xrPoll(Game& g) {
           if (XR_SUCCEEDED(xrGetCurrentInteractionProfile(session, handPath[h], &s))) fullController[h] = s.interactionProfile != XR_NULL_PATH && s.interactionProfile != simplePath;
         }
         break;
+      case XR_TYPE_EVENT_DATA_DISPLAY_REFRESH_RATE_CHANGED_FB: {
+        const auto* r = (const XrEventDataDisplayRefreshRateChangedFB*)&e;
+        diary("frequenza: %.0f -> %.0f Hz", r->fromDisplayRefreshRate, r->toDisplayRefreshRate);
+        break; }
       case XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING: return false;
       default: break;
     }
@@ -486,7 +534,7 @@ void xrFrame(Game& g) {
     if (recenterIn > 0 && --recenterIn == 0) g.recenter();
     readInput(in, t);
     g.update(in);
-    if (focused) sendHaptics(g);
+    if (focused) { sendHaptics(g); writeDiary(g, in, fs.predictedDisplayPeriod); }
     setPassthrough(g.wantRoom || g.draw.room > 0);
 
     if (fs.shouldRender) {

@@ -34,6 +34,8 @@ typedef XrResult(XRAPI_PTR* PFN_xrPassthroughLayerResumeFB)(XrPassthroughLayerFB
 #define XR_FB_display_refresh_rate 1
 typedef XrResult(XRAPI_PTR* PFN_xrEnumerateDisplayRefreshRatesFB)(XrSession, uint32_t, uint32_t*, float*);
 typedef XrResult(XRAPI_PTR* PFN_xrRequestDisplayRefreshRateFB)(XrSession, float);
+constexpr XrStructureType XR_TYPE_EVENT_DATA_DISPLAY_REFRESH_RATE_CHANGED_FB = (XrStructureType)1000101000;
+typedef struct XrEventDataDisplayRefreshRateChangedFB { XrStructureType type; const void* next; float fromDisplayRefreshRate; float toDisplayRefreshRate; } XrEventDataDisplayRefreshRateChangedFB;
 #endif
 
 #ifndef XR_KHR_loader_init
