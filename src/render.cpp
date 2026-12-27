@@ -19,7 +19,7 @@ uniform vec3 u_eye, u_sun, u_C, u_atmo;
 uniform float u_R, u_sunK, u_time, u_room, u_flash;
 uniform vec4 u_cloud[3];
 uniform vec3 u_star, u_glow;          // colore della stella, luce propria del bosco
-uniform float u_temp, u_snow;         // clima del mondo (0 temperato), neve appena caduta
+uniform float u_temp;                 // clima del mondo (0 temperato)
 uniform vec4 u_tide, u_cov[2];        // marea: verso della luna e ampiezza; mani che fanno buio
 // Temperatura in un punto: piu' freddo ai poli e in quota. Identica a localTemp() in game.h.
 float climate(vec3 p, float h){ return u_temp + 0.18 - 0.55 * p.y * p.y - 0.5 * max(0.0, h); }
@@ -48,6 +48,9 @@ vec3 tone(vec3 c){ c += vec3(1.0, 0.93, 0.85) * u_flash; return 1.0 - exp(-c * 1
 
 static const char* PLANET_VS = R"(
 uniform vec4 u_tide;
+uniform vec4 u_dip[2];
+// Il mare aperto dalle dita: 0 = acqua, 1 = fondo.
+float openAt(vec3 p){ float o = 0.0; for (int i = 0; i < 2; i++) if (u_dip[i].w > 0.004) { vec3 e = p - u_dip[i].xyz; float a = length(e) * (1.0 + 0.05 * sin(e.x * 60.0 + e.z * 47.0 + float(i) * 2.0)); o = max(o, ss(u_dip[i].w, u_dip[i].w * 0.74, a)); } return o; }
 layout(location=0) in vec4 a_nh;
 layout(location=1) in vec4 a_dyn;
 uniform mat4 u_vp, u_model;
@@ -55,6 +58,7 @@ out vec3 v_w, v_n, v_p; out vec4 v_d; out float v_h;
 void main(){
   float c = dot(a_nh.xyz, u_tide.xyz), h = a_nh.w - u_tide.w * (1.5 * c * c - 0.5) * (1.0 - ss(0.05, 0.25, abs(a_nh.w)));  // la marea sposta la riva
   float r = 1.0 + (h > 0.0 ? 0.010 * min(1.0, h * 25.0) + 0.15 * pow(h, 1.35) : 0.0);
+  if (h <= 0.0) r -= openAt(a_nh.xyz) * (0.022 + 0.10 * pow(-h, 0.8));
   vec4 w = u_model * vec4(a_nh.xyz * r, 1.0);
   v_w = w.xyz; v_n = normalize(mat3(u_model) * a_nh.xyz); v_p = a_nh.xyz; v_d = a_dyn; v_h = h;
   gl_Position = u_vp * w;
@@ -66,6 +70,9 @@ uniform vec3 u_soil, u_rock, u_grass, u_lush, u_deep, u_shallow;
 uniform float u_life;
 uniform mat4 u_model;
 out vec4 o;
+uniform vec4 u_dip[2];
+// Il mare aperto dalle dita: 0 = acqua, 1 = fondo.
+float openAt(vec3 p){ float o = 0.0; for (int i = 0; i < 2; i++) if (u_dip[i].w > 0.004) { vec3 e = p - u_dip[i].xyz; float a = length(e) * (1.0 + 0.05 * sin(e.x * 60.0 + e.z * 47.0 + float(i) * 2.0)); o = max(o, ss(u_dip[i].w, u_dip[i].w * 0.74, a)); } return o; }
 float hash(vec3 p){ return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
 void main(){
   vec3 V = normalize(u_eye - v_w), L = u_sun - v_w; float d = length(L); L /= d;
@@ -91,7 +98,7 @@ void main(){
     green = mix(green, mix(u_lush, u_grass, 0.25) * vec3(0.80, 1.22, 0.72), ss(0.18, 0.34, T) * 0.8);          // giungla
     float cover = ss(0.06, 0.42, life + (g - 0.5) * 0.12) * (1.0 - ss(0.50, 0.72, hh));
     base = mix(base, green, cover * (1.0 - 0.45 * ss(0.50, 0.75, T)));
-    float white = max(ss(-0.36, -0.52, T), u_snow * ss(0.30, 0.62, vn(v_p * 7.0) + u_snow * 0.42));
+    float white = ss(-0.36, -0.52, T);
     base = mix(base, vec3(0.84, 0.90, 0.98), white * 0.93);
     base = mix(base, vec3(0.86, 0.90, 0.97), ss(0.62, 0.74, hh) * (0.35 + 0.65 * moist));
     base = mix(base, vec3(0.045, 0.030, 0.028), burn * 0.92);
@@ -119,7 +126,7 @@ void main(){
     float nh = max(0.0, dot(N, H));
     float glint = step(0.93, hash(floor(v_p * 60.0) + floor(u_time * 3.0 + hash(floor(v_p * 60.0)) * 7.0))) * pow(nh, 40.0);
     float spec = pow(nh, 420.0) * 1.5 + pow(nh, 50.0) * 0.16 + glint * 0.32;
-    float T = climate(v_p, 0.0) + (vn(v_p * 8.0) - 0.5) * 0.22, ice = max(ss(-0.34, -0.50, T), u_snow * 0.5 * ss(0.45, 0.6, vn(v_p * 6.0)));
+    float T = climate(v_p, 0.0) + (vn(v_p * 8.0) - 0.5) * 0.22, ice = ss(-0.34, -0.50, T);
     base = mix(base, u_soil * vec3(0.75, 0.50, 0.36), ss(0.95, 1.25, T));                                      // mare evaporato
     base = mix(base, vec3(0.62, 0.78, 0.90) * (0.86 + 0.2 * vn(v_p * 24.0)) * (1.0 - 0.45 * ss(0.05, 0.0, abs(vn(v_p * 11.0) - 0.5))), ice);
     spec *= 1.0 - 0.8 * ice;
@@ -131,6 +138,21 @@ void main(){
     foam = max(foam * 0.55, 1.0 - ss(0.0, 0.012, -v_h)) * (1.0 - ice);
     col = mix(col, vec3(0.9) * (SUNCOL * dif * shade * att * 0.75 + ambient(N)), foam * 0.65);
     col += vec3(1.0, 0.62, 0.22) * glow * night * 0.30;
+    col += u_glow * life * (1.0 - depth) * (0.035 + 0.5 * max(night * 0.4, cov)) * ss(0.50, 0.80, vn(v_p * 21.0));        // la barriera si intuisce anche da sopra
+    float op = openAt(v_p);
+    if (op > 0.001) {  // le dita hanno aperto il mare: il fondo, con la sua vita
+      vec3 F = normalize(cross(dFdx(v_w), dFdy(v_w))); if (dot(F, V) < 0.0) F = -F; F = normalize(mix(F, v_n, 0.45));
+      float g = hash(floor(v_p * 60.0)), moss = ss(0.10, 0.50, life + (vn(v_p * 26.0) - 0.5) * 0.45);
+      vec3 bed = mix(u_soil * vec3(1.28, 1.12, 0.86), u_rock, ss(0.25, 0.70, -v_h)) * (0.90 + 0.2 * g);
+      bed = mix(bed, mix(u_glow, vec3(0.95, 0.42, 0.50), step(0.55, vn(v_p * 15.0 + 9.0))) * 0.55 + u_shallow * 0.12, moss * 0.62);
+      float caus = pow(1.0 - abs(2.0 * vn(v_p * 30.0 + vec3(u_time * 0.35, -u_time * 0.28, 0.0)) - 1.0), 7.0);
+      float df = max(0.0, dot(F, L) * 0.7 + 0.3) * ss(-0.10, 0.12, up);
+      vec3 b = bed * (SUNCOL * df * shade * att * (0.95 + 0.9 * caus) + ambient(F) * 1.6 + vec3(0.05, 0.08, 0.09));
+      b += u_glow * moss * (0.10 + 0.9 * max(night * 0.5, cov)) * ss(0.55, 0.85, vn(v_p * 40.0 + vec3(0.0, u_time * 0.2, 0.0)));
+      vec3 wall = mix(u_shallow, vec3(0.75, 0.95, 1.0), 0.35) * (SUNCOL * dif * shade * att + ambient(N) * 1.6);
+      col = mix(col, wall, ss(0.0, 0.18, op)); col = mix(col, b, ss(0.42, 0.80, op));
+      col += vec3(0.55, 0.62, 0.66) * (SUNCOL * dif * shade * min(att, 1.0) * 0.6 + 0.12) * ss(0.02, 0.12, op) * ss(0.36, 0.18, op) * (0.55 + 0.45 * sin(v_p.x * 90.0 + u_time * 3.0));
+    }
   }
   o = vec4(tone(col), 1.0);
 })";
@@ -139,11 +161,17 @@ static const char* LIT_VS = R"(
 layout(location=0) in vec3 a_p; layout(location=1) in vec3 a_n; layout(location=2) in vec4 a_c;
 layout(location=3) in vec4 i_0; layout(location=4) in vec4 i_1; layout(location=5) in vec4 i_2;
 layout(location=6) in vec4 i_c; layout(location=7) in vec4 i_e;
-uniform mat4 u_vp, u_model;
+uniform mat4 u_vp, u_model; uniform float u_flora, u_time, u_R; uniform vec3 u_C; uniform vec4 u_touch[4];
 out vec3 v_w, v_n, v_c, v_l; out vec4 v_e; out float v_win;
 void main(){
   vec4 p = vec4(a_p, 1.0);
   vec4 w = u_model * vec4(dot(i_0, p), dot(i_1, p), dot(i_2, p), 1.0);
+  if (u_flora > 0.5 && a_p.y > 0.05) {  // il bosco respira, e si piega sotto la mano
+    vec3 n = normalize(w.xyz - u_C); float y = min(a_p.y, 1.2);
+    vec3 b = cross(n, vec3(0.3, 0.8, 0.5)) * (sin(u_time * 1.6 + dot(i_e.xyz, vec3(9.0, 5.0, 7.0))) * 0.0022 * u_R);
+    for (int i = 0; i < 4; i++) if (u_touch[i].w > 0.0) { vec3 d = w.xyz - u_touch[i].xyz; d -= n * dot(d, n); float l = length(d); b += d / max(l, 1e-4) * ss(0.034, 0.004, length(w.xyz - u_touch[i].xyz)) * u_touch[i].w * 0.034 * u_R; b -= n * ss(0.030, 0.0, length(w.xyz - u_touch[i].xyz)) * u_touch[i].w * 0.018 * u_R; }
+    w.xyz += b * y;
+  }
   v_w = w.xyz; v_l = a_p;
   v_n = mat3(u_model) * vec3(dot(i_0.xyz, a_n), dot(i_1.xyz, a_n), dot(i_2.xyz, a_n));
   v_c = a_c.rgb * mix(i_c.rgb, vec3(1.0), step(0.25, a_c.a));  // alpha 0 = colorabile, .5 = fisso, 1 = finestra
@@ -165,7 +193,7 @@ void main(){
   vec3 base = mix(v_c, vec3(dot(v_c, vec3(0.33))), E.z), G = vec3(0.0);
   if (u_flora > 0.5) {  // piante del mondo in mano: neve sulle chiome, luce propria al buio
     vec3 n = normalize(v_w - u_C), p = v_e.xyz; float cov = coverAt(n), nt = 1.0 - ss(-0.12, 0.16, dot(n, L));
-    base = mix(base, vec3(0.86, 0.92, 1.0), max(ss(-0.30, -0.46, climate(normalize(p), 0.1)), u_snow * 0.8) * ss(0.1, 0.6, dot(N, n)));
+    base = mix(base, vec3(0.86, 0.92, 1.0), ss(-0.30, -0.46, climate(normalize(p), 0.1)) * ss(0.1, 0.6, dot(N, n)));
     s *= 1.0 - 0.95 * cov; G = u_glow * max(nt * 0.05, cov) * (0.25 + 0.9 * clamp(v_l.y, 0.0, 1.2)) * (1.0 - v_win);
   }
   vec3 col = base * (SUNCOL * dif * s * att + ambient(N) * (1.0 + E.y * 1.6));
@@ -184,6 +212,28 @@ void main(){
     col = mix(col, v_c * (0.85 + 0.25 * n + 0.5 * (1.0 - rim)) * E.x, min(1.0, E.x));
   }
   o = vec4(tone(col), 1.0);
+})";
+
+// Fiumi: la corrente scorre lungo il nastro, bianca dove cade.
+static const char* WATER_VS = R"(
+layout(location=0) in vec3 a_p; layout(location=1) in vec3 a_n; layout(location=2) in vec4 a_u; layout(location=3) in vec3 a_c;
+uniform mat4 u_vp; out vec3 v_w, v_n, v_c; out vec4 v_u;
+void main(){ v_w = a_p; v_n = a_n; v_c = a_c; v_u = a_u; gl_Position = u_vp * vec4(a_p, 1.0); gl_Position.z -= 0.00025 * gl_Position.w; })";
+
+static const char* WATER_FS = R"(
+in vec3 v_w, v_n, v_c; in vec4 v_u; out vec4 o;
+void main(){
+  float s = v_u.y, x = v_u.x, fall = v_u.z;
+  if (abs(s) > 0.80 + 0.20 * vn(vec3(x * 60.0, s > 0.0 ? 3.0 : 8.0, 1.0))) discard;
+  vec3 N = normalize(v_n), V = normalize(u_eye - v_w), L = u_sun - v_w; float d = length(L); L /= d;
+  float dif = ss(-0.12, 0.55, dot(N, L)), att = clamp(u_sunK * u_sunK / (d * d), 0.0, 1.7);
+  float a = vn(vec3(s * 1.8, x * 46.0 - u_time * 2.4, 1.0)), b = vn(vec3(s * 3.4 + 5.0, x * 95.0 - u_time * (4.0 + 6.0 * fall), 4.0));
+  vec3 base = v_c * (0.72 + 0.62 * a);
+  float foam = max(fall * ss(0.28, 0.62, b), ss(0.45, 0.95, abs(s)) * ss(0.52, 0.80, b) * 0.6);
+  base = mix(base, vec3(0.92, 0.97, 1.0), foam);
+  vec3 H = normalize(L + V);
+  vec3 c = base * (SUNCOL * dif * att + ambient(N) * 1.4) + SUNCOL * pow(max(0.0, dot(N, H)), 40.0) * step(0.62, b) * dif * 0.5 + u_glow * (1.0 - dif) * 0.05;
+  o = vec4(tone(c), 1.0);
 })";
 
 static const char* ATMO_VS = R"(
@@ -380,7 +430,8 @@ GLuint planetVbo, planetDyn, planetIbo, quadVbo, ptsVbo, linesVbo, starsVbo, ins
 GLsizei planetIdx, atmoIdx, starsN;
 size_t planetVerts;
 size_t nPts, nLines, nInst[2][MESH_COUNT];
-Prog pPlanet, pLit, pAtmo, pPoint, pLine, pSky, pBake, pDisc;
+Prog pPlanet, pLit, pAtmo, pPoint, pLine, pSky, pBake, pDisc, pWater;
+GLuint waterVbo; size_t nWater;
 GLuint discVbo, miniIbo, miniGeo[MINI_SLOTS], miniDyn[MINI_SLOTS];
 GLsizei miniIdx;
 size_t nDiscs, nWindows, miniVerts;
@@ -445,7 +496,7 @@ void common(Prog& p, const DrawList& d, const M4& vp, V3 eye) {
 }
 
 void skin(Prog& p, const PlanetSkin& k) {
-  p.v3("u_atmo", k.pal.atmo); p.v3("u_glow", k.glow); p.f("u_temp", k.temp); p.f("u_snow", k.snow); p.f("u_life", k.life);
+  p.v3("u_atmo", k.pal.atmo); p.v3("u_glow", k.glow); p.f("u_temp", k.temp); p.f("u_life", k.life);
   glUniform4f(p.u("u_tide"), k.tide.x, k.tide.y, k.tide.z, k.tideAmp);
   const float c[8] = {k.cov[0].x, k.cov[0].y, k.cov[0].z, k.covK[0], k.cov[1].x, k.cov[1].y, k.cov[1].z, k.covK[1]};
   glUniform4fv(p.u("u_cov"), 2, c);
@@ -478,6 +529,7 @@ bool rendererInit(const IcoMesh& planet) {
   pSky = link(SKY_VS, SKY_FS, false);
   pBake = link(SKYBAKE_VS, SKYBAKE_FS, false);
   pDisc = link(DISC_VS, DISC_FS, true);
+  pWater = link(WATER_VS, WATER_FS, true);
   if (!g_err.empty()) return false;
 
   glGenVertexArrays(1, &vao);
@@ -526,6 +578,7 @@ bool rendererInit(const IcoMesh& planet) {
 
   glGenBuffers(1, &ptsVbo);
   glGenBuffers(1, &linesVbo);
+  glGenBuffers(1, &waterVbo);
   glGenBuffers(MINI_SLOTS, miniGeo);
   glGenBuffers(MINI_SLOTS, miniDyn);
   glGenBuffers(1, &miniIbo);
@@ -557,6 +610,8 @@ void rendererUpload(DrawList& d) {
     if (*m.newGeo) { up(miniGeo[m.slot], m.geo, miniVerts * 16, GL_STATIC_DRAW); *m.newGeo = false; }
     if (*m.newDyn) { up(miniDyn[m.slot], m.dyn, miniVerts * 4, GL_DYNAMIC_DRAW); *m.newDyn = false; }
   }
+  nWater = d.water.size();
+  if (nWater) up(waterVbo, d.water.data(), nWater * sizeof(WaterV), GL_STREAM_DRAW);
   if (nLines) up(linesVbo, d.lines.data(), nLines * sizeof(GLine), GL_STREAM_DRAW);
   for (int i = 0; i < MESH_COUNT; i++) {
     nInst[0][i] = d.world[i].size();
@@ -580,6 +635,8 @@ void rendererDraw(const DrawList& d, const M4& view, const M4& proj, V3 eye) {
 
   // Pianeti: quello in mano, dettagliato, e quelli della galassia, con la stessa pelle
   common(pPlanet, d, vp, eye);
+  const float dip[8] = {d.dip[0].x, d.dip[0].y, d.dip[0].z, d.dipR[0], d.dip[1].x, d.dip[1].y, d.dip[1].z, d.dipR[1]}, none[12] = {0};
+  glUniform4fv(pPlanet.u("u_dip"), 2, dip);
   auto planet = [&](const PlanetSkin& k, const M4& model, GLuint geo, GLuint dyn, GLuint ibo, GLsizei n) {
     skin(pPlanet, k);
     pPlanet.m4("u_model", model);
@@ -591,14 +648,15 @@ void rendererDraw(const DrawList& d, const M4& view, const M4& proj, V3 eye) {
     glDrawElements(GL_TRIANGLES, n, GL_UNSIGNED_INT, nullptr);
   };
   if (d.showMain) planet(d.skin, d.planetM, planetVbo, planetDyn, planetIbo, planetIdx);
-  const float none[12] = {0};
-  if (!d.minis.empty()) glUniform4fv(pPlanet.u("u_cloud"), 3, none);  // le ombre delle nuvole sono solo del mondo in mano
+  if (!d.minis.empty()) { glUniform4fv(pPlanet.u("u_cloud"), 3, none); glUniform4fv(pPlanet.u("u_dip"), 2, none); }  // ombre delle nuvole e mare aperto sono solo del mondo in mano
   for (const Mini& m : d.minis) { pPlanet.v3("u_C", m.C); pPlanet.f("u_R", m.R); planet(m.skin, m.model, miniGeo[m.slot], miniDyn[m.slot], miniIbo, miniIdx); }
   attrOff(2);
 
   // Mesh istanziate
   common(pLit, d, vp, eye);
   skin(pLit, d.skin);
+  float tc[16]; for (int i = 0; i < 4; i++) { tc[i * 4] = d.touch[i].x; tc[i * 4 + 1] = d.touch[i].y; tc[i * 4 + 2] = d.touch[i].z; tc[i * 4 + 3] = d.touchK[i]; }
+  glUniform4fv(pLit.u("u_touch"), 4, tc);
   if (d.showMain) { pLit.f("u_flora", 1); pLit.m4("u_model", d.planetM); drawInst(1); }
   pLit.f("u_flora", 0); pLit.m4("u_model", M4{});
   drawInst(0);
@@ -614,6 +672,14 @@ void rendererDraw(const DrawList& d, const M4& view, const M4& proj, V3 eye) {
     attrOff(5);
   };
   glDisable(GL_CULL_FACE);
+  if (nWater) {
+    common(pWater, d, vp, eye); skin(pWater, d.skin);
+    glBindBuffer(GL_ARRAY_BUFFER, waterVbo);
+    attr(0, 3, GL_FLOAT, false, sizeof(WaterV), offsetof(WaterV, p), 0); attr(1, 3, GL_FLOAT, false, sizeof(WaterV), offsetof(WaterV, n), 0);
+    attr(2, 4, GL_FLOAT, false, sizeof(WaterV), offsetof(WaterV, u), 0); attr(3, 3, GL_FLOAT, false, sizeof(WaterV), offsetof(WaterV, c), 0);
+    glDrawArrays(GL_TRIANGLES, 0, (GLsizei)nWater);
+    attrOff(4);
+  }
   discs(0, nWindows);
 
   // Cielo, solo dove non c'e' altro

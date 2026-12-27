@@ -49,13 +49,14 @@ void Game::take(Hand& h, int s) {
   h.kind = h.hover; h.idx = h.hidx;
   const bool meant = in.flat || angleBetween(h.p - head, rot(headQ, {0, 0, -1})) < 1.05f;
   if (introT >= 0) { h.kind = K_NONE; return; }
+  if (s == 0 && !in.flat && !h.whole && sprout > .45f && std::min(len(h.p - saplingTop()), len(h.p - hand[1].palm)) < .055f) { h.kind = K_SAPLING; h.far = sprout; h.g.leaf = sproutHue; sprout = 0; h.buzz(.6f, .06f); audioEvent(SFX_POP, 300, .4f, pan(h.p)); return; }
   if (drawing) { h.kind = h.whole ? K_NONE : K_PEN; if (h.kind == K_PEN) { penOn = false; penNow = {}; } return; }
   if (h.kind == K_NONE) {
     if (gasOn && level == GALAXY && meant) { h.kind = K_GAS; gasN[s] = 0; gasC[s] = {}; }
     else if (h.whole && level != UNIVERSE && meant) {
       h.kind = K_TIME; dial = 0; dialA = 0;
       if (level == GALAXY && o.active && o.held && o.kind == K_TIME) { h.kind = o.kind = K_VOID; twoVoid = true; voidD = std::max(.08f, len(h.p - o.p)); timeK = 1; }
-    } else if (!h.whole && meant && level == GALAXY && gal > .7f && bodies().size() < 60 && !(o.held && o.kind == K_DUST) && (in.flat || !worldNear(h.p, .065f).w)) h.kind = K_DUST;  // appena sopra un mondo le dita fanno il meteo
+    } else if (!h.whole && meant && level == GALAXY && gal > .7f && bodies().size() < 60 && !(o.held && o.kind == K_DUST) && (in.flat || !worldNear(h.p, .065f).w)) h.kind = K_DUST;  // non addosso a un mondo che c'e' gia'
     else if (!h.whole && meant && level == UNIVERSE && gals.size() < 7) h.kind = K_NEWGAL;
     if (h.kind == K_NONE) return;
   }
@@ -189,6 +190,7 @@ void Game::drop(Hand& h, int s) {
       Body b; b.type = B_STAR; b.p = h.p; b.v = h.v * .3f; V3 c = gasC[s] * (1 / gasN[s]); const float hi = std::max(c.x, std::max(c.y, c.z)), lo = std::min(c.x, std::min(c.y, c.z)); c = (c - V3{lo, lo, lo} * .55f) * (1 / std::max(.05f, hi - lo * .55f)); b.col = c; b.r = .030f + .026f * sat((gasN[s] - 40) / 170); b.m = .5f + b.r * 9; addBody(b);
       boom(h.p, c, 140, 1.1f, 1.8f, .013f); draw.flash = std::max(draw.flash, .35f); h.buzz(1, .3f); popup(h.p + V3{0, .10f, 0}, "UNA STELLA!", c, .034f); for (int k = 0; k < 6; k++) audioEvent(SFX_CHIME, audioNote(4 + k * 2), .2f, pan(h.p)); audioEvent(SFX_BOOM, 60, .6f, pan(h.p)); learned |= 1u << L_STAR; gasN[s] = 0;
       break; }
+    case K_SAPLING: { WRef r = worldNear(h.p, level == WORLD ? .050f : .045f); if (!r.w || !plantTree(r, norm(h.p - r.C), h.far, h.g.leaf)) { boom(h.p, MINT, 24, .2f, 1.2f, .006f); audioEvent(SFX_WHOOSH, 0, .2f, pan(h.p)); } else h.buzz(1, .12f); break; }
     case K_PEN: learned |= 1u << L_DRAW; break;  // l'ultima stella la posa updatePen()
     case K_TIME: timeK = 1; dial = dialA = 0; audioEvent(SFX_WOOD, 500, .2f, pan(h.p)); break;
     case K_GALAXY: if (in.flat && h.t < .35f && h.idx < (int)gals.size()) { enterGalaxy(h.idx); } break;

@@ -7,7 +7,8 @@
 #include "vmath.h"
 
 enum MeshId { M_CONIFER, M_ROUND, M_PALM, M_HOUSE, M_LIGHTHOUSE, M_BOAT, M_WHALE, M_BALLOON, M_ROCKET, M_BALL, M_ROCK,
-              M_CACTUS, M_MUSH, M_CRYST, M_SPIRA, M_GIANT, M_BLOOM, M_PUFF, M_STICK, MESH_COUNT };
+              M_CACTUS, M_MUSH, M_CRYST, M_SPIRA, M_GIANT, M_BLOOM, M_PUFF, M_STICK,
+              M_FLOWER, M_LILY, M_FERN, M_GRASS, M_CORAL, M_ALGA, M_WING, M_FISH, MESH_COUNT };
 
 struct GPoint { V3 p; float size; float r, g, b, a; };                 // alone luminoso
 struct GLine { V3 p0; float w0; V3 p1; float w1; float r, g, b, a; };     // segmento luminoso
@@ -22,11 +23,13 @@ struct Palette { V3 soil, rock, grass, lush, deep, shallow, atmo; };
 // Tutto cio' che da' un aspetto a un mondo, oltre alla forma delle terre.
 struct PlanetSkin {
   Palette pal;
-  float temp = 0, snow = 0, life = 0, tideAmp = 0;
+  float temp = 0, life = 0, tideAmp = 0;
   V3 glow{.2f, .8f, .7f}, tide{0, 1, 0}, cov[2];  // tide in coordinate pianeta, cov in coordinate mondo
   float covK[2] = {0, 0};
 };
 constexpr int MINI_SLOTS = 40;
+// Acqua dei fiumi: un nastro posato sul terreno, in coordinate mondo. u = lungo il corso, s = da una riva all'altra (-1..1), fall = cascata.
+struct WaterV { V3 p, n; float u, s, fall, a; V3 c; };
 // Un mondo piccolo della galassia: stessa pelle, terre a 2562 punti (i primi dell'icosfera grande).
 struct Mini { int slot; V3 C; float R; M4 model; PlanetSkin skin; const float* geo; const uint8_t* dyn; bool *newGeo, *newDyn; };  // restano veri finche' il renderer non li ha caricati davvero
 
@@ -35,6 +38,7 @@ struct DrawList {
   std::vector<GLine> lines;
   std::vector<Mini> minis;
   std::vector<Disc> discs;
+  std::vector<WaterV> water;
   std::vector<Inst> world[MESH_COUNT];   // coordinate mondo, rifatte ogni frame
   std::vector<Inst> planet[MESH_COUNT];  // coordinate pianeta, caricate solo se planetDirty
   bool planetDirty = true;
@@ -50,6 +54,8 @@ struct DrawList {
   bool showMain = true;
   V3 starCol{1, 1, 1};
   float time = 0, room = 0, flash = 0;
+  V3 dip[2]; float dipR[2] = {0, 0};         // dove le dita aprono il mare: verso (pianeta) e raggio
+  V3 touch[4]; float touchK[4] = {0, 0, 0, 0};  // dita che sfiorano il bosco: punto (mondo) e forza
   const float* geo = nullptr;    // NV * (nx,ny,nz,h)
   bool geoDirty = false;
   const uint8_t* dyn = nullptr;  // NV * (vita, umidita', bruciato, luci)
@@ -70,4 +76,5 @@ void rendererDraw(const DrawList& d, const M4& view, const M4& proj, V3 eye);
 const char* rendererError();
 
 // Quota del terreno rispetto al raggio (identica alla versione GLSL in render.cpp).
+inline float seabed(float h) { return .022f + .10f * std::pow(std::max(0.f, -h), .8f); }  // quanto scende il fondo quando il mare si apre
 inline float terrainDisp(float h) { return h > 0 ? 0.010f * std::min(1.f, h * 25.f) + 0.15f * std::pow(h, 1.35f) : 0.f; }

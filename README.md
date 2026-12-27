@@ -15,17 +15,31 @@ Poi lo **schiacci tra le mani**, e il mondo prende il suo posto in una galassia.
 - **Ogni mondo ha la sua voce.** Il clima sceglie lo strumento, la vita il numero di note, l'orbita quanto acute.
 - **Le lune muovono il mare**, e di notte aprono fiori che altrimenti non si vedono.
 
-![La natura cresce davvero](docs/natura.jpg)
-![Nebulose e costellazioni](docs/nebulosa.jpg)
+![Fiumi, fiori e alberi piantati](docs/fiumi.jpg)
 
-Nella **nebulosa** il gas si muove con le mani: stringilo in un pugno e nasce una stella del colore che hai mescolato. Le **costellazioni** le disegni tu, col dito, sul fondo del cielo. E se stringi tutta la galassia tra i pugni ti resta in un palmo: puoi crearne altre.
+**La natura risponde a chi la sfiora.** Non serve afferrare niente:
+
+- **Immergi le dita nel mare** e l'acqua si apre: sotto, alla luce, crescono coralli e alghe luminose.
+- **Tieni un dito su una montagna** e nasce un fiume. Ti segue dove vai, poi trova da solo la strada per il mare.
+- **Accarezza il bosco:** gli alberi si piegano e dietro la mano si aprono i fiori.
+- **Posa la mano, ferma:** resta la tua impronta, di fiori sulla terra e di ninfee sull'acqua.
+- **Apri il palmo destro verso l'alto:** ti ci cresce un albero, da piantare dove vuoi.
+- **Punta un dito** e gli stormi lo seguono, anche da un mondo all'altro.
+- **Avvicina il viso** e compaiono felci, funghi, rugiada, lucciole.
+- **Porta un mondo all'orecchio**, come una conchiglia: senti il suo mare, i suoi uccelli, il suo cuore. Ognuno ha un suono suo.
+
+![Il mare che si apre](docs/mare.jpg)
+![Un albero cresciuto nel palmo](docs/palmo.jpg)
+![Costellazioni tra i pianeti](docs/costellazioni.jpg)
+
+Nella **nebulosa** il gas si muove con le mani: stringilo in un pugno e nasce una stella del colore che hai mescolato. Le **costellazioni** le disegni tu, dentro la galassia, e i pianeti ci passano in mezzo. E se stringi tutta la galassia tra i pugni ti resta in un palmo: puoi crearne altre.
 
 ## Installare
 
-Scarica `palmo-0.1.2.apk` dalle [Releases](../../releases), poi con SideQuest oppure:
+Scarica `palmo-0.1.3.apk` dalle [Releases](../../releases), poi con SideQuest oppure:
 
 ```
-adb install -r palmo-0.1.2.apk
+adb install -r palmo-0.1.3.apk
 ```
 
 Nel visore: Libreria → Origini sconosciute → **Palmo**. Serve la modalità sviluppatore.
@@ -47,12 +61,16 @@ Per il resto c'è una regola sola: **le dita toccano la vita, la mano intera por
 | Un mondo per mano, premuti piano | si incrociano |
 | Due pugni nel vuoto, da stringere | tutta la galassia in un palmo |
 | Pugno nel vuoto, girando il polso | il tempo corre, rallenta o si ferma |
-| Battere le mani | temporale |
-| Un dito che gira in tondo sopra un mondo | ciclone, che porta in giro i semi |
-| Dita che si sfregano sopra un mondo, come col sale | neve |
-| Palmo accostato a un mondo | gli fa buio, e il bosco si accende |
+| Palmo fermo accostato a un mondo | gli fa buio, e il bosco si accende |
+| Dita nel mare | l'acqua si apre |
+| Un dito fermo su una montagna | nasce un fiume che lo segue |
+| Mano che passa sul bosco | si aprono i fiori |
+| Mano posata e ferma sul mondo | resta l'impronta |
+| Palmo destro in su, aperto e fermo | cresce un albero: accostalo a un mondo per piantarlo, o prendilo con l'altra mano |
+| Un dito accanto a un mondo vivo, nella galassia | uno stormo lo segue fino a un altro mondo |
+| Un mondo portato all'orecchio | si sente da dentro |
 
-Il pulsante GESTI li ripete uno alla volta. Nel browser: clicca e trascina, e usa la rotella per entrare e uscire dai mondi; il temporale, la neve, il buio, la manopola del tempo, i trapianti e gli incroci sono solo nel visore.
+Il pulsante GESTI li ripete uno alla volta. Nel browser: clicca e trascina, e usa la rotella per entrare e uscire dai mondi; tenendo il puntatore sul mondo si aprono il mare, i fiumi e i fiori. Il buio, la manopola del tempo, i trapianti, gli incroci, l'impronta, l'albero nel palmo e il mondo all'orecchio sono solo nel visore.
 
 Si gioca da seduti o in piedi, senza spostamenti artificiali: non dà nausea. Tutto si salva da solo. I mondi delle versioni precedenti si riaprono, e quelli schiacciati in passato tornano come pianeti, con le loro terre.
 
@@ -63,15 +81,17 @@ Si gioca da seduti o in piedi, senza spostamenti artificiali: non dà nausea. Tu
 | Mondo, prese, meteore, comfort, una partita intera | prove automatiche con una mano simulata | ✅ |
 | Ogni gesto della tabella qui sopra | prove automatiche con controller finti e mani nude finte, dito per dito | ✅ |
 | Crescita, climi, trapianti, incroci, ponti, maree, musica, nebulosa, costellazioni, più galassie | prove automatiche | ✅ |
+| Mare, fiumi, carezze, impronte, alberi, stormi, mondo all'orecchio | prove automatiche | ✅ |
+| Sette minuti e mezzo di gesti a caso, in ogni livello, con controllo della memoria | prova automatica (`test --mem`) | ✅ |
 | Salvataggi delle versioni precedenti | prova automatica: stesso mondo, vecchi mondi recuperati con le stesse terre | ✅ |
 | Audio sintetizzato | prove automatiche su volume e distorsione | ✅ |
 | Grafica | vista nel browser (WebGL2) e su Android 14 (emulatore, modalità schermo) | ✅ |
 | Strato OpenXR (due occhi, controller, mani, passthrough, pausa, ricentraggio, uscita) | contro un runtime finto che controlla ogni chiamata | ✅ |
 | Quest 3S: versione 0.1.1 | sul visore, giocata da una persona; 72 Hz senza fotogrammi persi a visore fermo | ✅ |
-| **Quest 3S: versione 0.1.2** | – | ❌ **non ancora verificata sul visore** |
+| **Quest 3S: versione 0.1.3** | – | ❌ **non ancora verificata sul visore** |
 | Quest 2, 3, Pro | – | ❌ **non ancora** |
 
-Da misurare sul visore: fluidità con molti mondi e dentro la nebulosa, quanto bene le telecamere riconoscono i gesti veri, distanza e grandezza dei pulsanti nel palmo. Il gioco scrive un piccolo diario nel log (`adb logcat -s PALMO`): cosa prendono le mani, quali gesti riconosce, quanto c'è da disegnare.
+Da misurare sul visore: fluidità con molti mondi e dentro la nebulosa, quanto bene le telecamere riconoscono i gesti veri (soprattutto impronta e albero nel palmo), distanza e grandezza dei pulsanti nel palmo. Il gioco scrive un piccolo diario nel log (`adb logcat -s PALMO`): cosa prendono le mani, quali gesti riconosce, quanto c'è da disegnare.
 
 ## Com'è fatto
 
@@ -80,9 +100,10 @@ C++17, OpenXR e OpenGL ES 3. Nessun motore, nessun file grafico o sonoro: modell
 | File | |
 |---|---|
 | `src/game.cpp` | il mondo in mano: 10 242 celle con acqua, luce e vita |
-| `src/worlds.cpp` | climi, crescita, meteo, trapianti; il passaggio tra mondo grande e piccolo |
+| `src/worlds.cpp` | climi, crescita, trapianti; il passaggio tra mondo grande e piccolo |
 | `src/galaxy.cpp` | orbite, incroci, semi, ponti di rami, orchestra |
-| `src/hands.cpp`, `src/gestures.cpp` | cosa fanno le mani, i pulsanti nel palmo, il meteo coi gesti |
+| `src/nature.cpp` | mare che si apre, fiumi, carezze, impronte, albero nel palmo, stormi, mondo all'orecchio |
+| `src/hands.cpp`, `src/gestures.cpp` | cosa fanno le mani, i pulsanti nel palmo, il palmo che fa buio |
 | `src/sky.cpp` | nebulosa, costellazioni, galassie viste da fuori |
 | `src/save.cpp` | salvataggi, compresi quelli delle versioni vecchie |
 | `src/render.cpp`, `src/meshes.cpp` | shader e modelli |

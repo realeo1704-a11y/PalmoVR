@@ -195,7 +195,7 @@ void Game::impact(V3 n) {
 // Diffusione della vita: ogni cella vuole acqua, luce media e vicini vivi.
 void Game::simulate(float dt) {
   const V3 sp = rot(conj(pq), sunP);
-  const float temp = home->temp - .22f * home->snow, tide = home->tide; const V3 tn = home->tideN;
+  const float temp = home->temp, tide = home->tide; const V3 tn = home->tideN;
   float sum = 0;
   for (int i = 0; i < NV; i++) {
     Cell& c = cells[i];
@@ -281,7 +281,9 @@ void Game::updateHands(float dt) {
       synthHand(1, h.p + V3{0, -.02f, .03f}, normq(headQ * axisAngle({1, 0, 0}, -1.2f)), h.grab, h.grab, h.j);
     } else {
       h.active = i.active;
+      if (!h.active && was && h.held && (h.lost += dt) < .30f) { h.active = true; h.v = {}; continue; }  // le telecamere la perdono un istante: cio' che tiene non cade
       if (!h.active) continue;
+      if (h.lost > 0) { h.lost = 0; was = false; }
       h.joints = i.joints;
       if (i.joints) {
         for (int k = 0; k < J_COUNT; k++) h.j[k] = i.j[k];
@@ -746,7 +748,7 @@ void Game::updateStory(float dt) {
   auto undone = [&](int bit) { return !(learned >> bit & 1); };
   if (!(learned >> L_OLD & 1) && worlds > 0) { learned |= 1u << L_OLD; say("I TUOI VECCHI MONDI SONO TORNATI", "TI ASPETTANO NELLA GALASSIA", 9, 86); return; }
   if (undone(L_MENU)) { say("GIRA IL PALMO SINISTRO", "VERSO DI TE: CI TROVI I PULSANTI", 8, 80); return; }
-  const int W[6][2] = {{L_STORM, 4}, {L_CYCLONE, 5}, {L_NIGHT, 8}, {L_TIME, 7}, {L_SNOW, 6}, {L_CRUSH, 0}}, G[6][2] = {{L_DUST, 2}, {L_TUFT, 1}, {L_MOON, 3}, {L_TIME, 7}, {L_CROSS, 9}, {L_UNIVERSE, 10}};
+  const int W[9][2] = {{L_CARESS, 8}, {L_SEA, 9}, {L_SAPLING, 12}, {L_RIVER, 10}, {L_PRINT, 11}, {L_SHELL, 13}, {L_CRUSH, 0}, {L_NIGHT, 5}, {L_TIME, 4}}, G[7][2] = {{L_DUST, 2}, {L_TUFT, 1}, {L_FLOCK, 14}, {L_MOON, 3}, {L_TIME, 4}, {L_CROSS, 6}, {L_UNIVERSE, 7}};
   if (level == WORLD && lifeAvg > .10f) { for (auto& k : W) if (undone(k[0])) { guidePage = k[1]; guide(); return; } }
   if (level == GALAXY) for (auto& k : G) if (undone(k[0])) { guidePage = k[1]; guide(); return; }
 }
@@ -769,6 +771,7 @@ void Game::update(const FrameInput& fi) {
   updateMenu(dt);
   updateGestures(dt);
   updateGrab(dt);
+  updateNature(dt);
   if (introT >= 0) {  // si apre un portale e il mondo ne esce
     const V3 from = calmPos + rot(frame, {0, .10f, -.75f}); const float was = introT; introT += dt;
     if (was < .05f && introT >= .05f) openPortal(from, .34f, ICE, VIOLET, 2.2f);
@@ -791,7 +794,6 @@ void Game::update(const FrameInput& fi) {
     updateRocket(dt);
     if (home->giant <= 0 && lifeAvg > .48f) for (int i = 0; i < NM; i++) home->c[i].life = cells[i].life;
     const float g0 = home->giant; updateGiant(*home, T); if (home->giant != g0) draw.planetDirty = true;
-    updateWeather(*home, homeRef(), dt);
   }
   updateGalaxy(dt);
   updateUniverse(dt);
@@ -806,7 +808,6 @@ void Game::update(const FrameInput& fi) {
   float rain = 0, rp = 0, met = 0, mp = 0;
   if (level == WORLD) for (Cloud& c : cloud) if (c.rain > rain) { rain = c.rain; rp = pan(toWorld(c.p)); }
   for (Meteor& m : meteor) if (m.state == 1) { float l = 1 - smooth(1.2f, 11.f, len(m.p)); if (l > met) { met = l; mp = pan(toWorld(m.p)); } }
-  if (level == WORLD && home->storm > 0) rain = std::max(rain, .9f);
   float rum = level != WORLD ? 0.f : rocketPhase == 2 ? 1.f : rocketPhase == 3 ? .45f : rocketPhase == 5 && rocketT < 6.5f ? .3f : 0.f;
   audioLevels(rain, rp, met, mp, std::max(rum, sat(crush)), level == WORLD ? lifeAvg : .25f, level == WORLD ? (float)villages.size() : 0.f);
   audioMode(gal);
@@ -864,7 +865,7 @@ void Game::drawHand(const Hand& h) {
 
 void Game::buildDraw() {
   DrawList& d = draw;
-  d.pts.clear(); d.lines.clear(); d.discs.clear(); d.minis.clear();
+  d.pts.clear(); d.lines.clear(); d.discs.clear(); d.minis.clear(); d.water.clear();
   for (auto& v : d.world) v.clear();
   const float r = R();
   V3 shake = trauma > 0 ? V3{std::sin(time * 71), std::sin(time * 83 + 1), std::sin(time * 67 + 2)} * (.006f * trauma * trauma) : V3{};
@@ -877,8 +878,7 @@ void Game::buildDraw() {
   const float near = 1 - smooth(0, .75f, gal), far = smooth(0, 1, gal);  // da vicino il mondo ha il suo piccolo sole; nella galassia c'e' una stella vera
   const V3 star = lightCol(); d.starCol = star;
   if (far > 0) for (const Body& b : bodies()) if (b.type == B_STAR || b.type == B_HOLE || b.type == B_PULSAR) { d.sun = mix(d.sun, b.p, far); d.sunK = mixf(d.sunK, .46f, far); break; }
-  drawGalaxy(); drawSky(); drawExtras();
-  if (level == WORLD) drawWeather(*home, homeRef());
+  drawGalaxy(); drawInk(); drawSky(); drawExtras();
   const bool sys = near > .02f;  // sole, luna, nuvole e il resto del piccolo sistema attorno al mondo in mano
 
   // Alberi e case: rifatti solo quando qualcosa cresce
@@ -897,7 +897,11 @@ void Game::buildDraw() {
     for (const Village& v : villages) for (const House& h : v.houses) {
       float g = h.g * (1 + .35f * std::sin(h.g * PI)), k = h.size * g;
       V3 t = rot(axisAngle(h.n, h.rot), perp(h.n)), b = cross(t, h.n);
-      Inst in1 = makeInst(h.n * h.r, t * k, h.n * k, b * k, h.tint); in1.e[0] = h.n.x; in1.e[1] = h.n.y; in1.e[2] = h.n.z; d.planet[h.type].push_back(in1);
+      Inst in1 = makeInst(h.n * h.r, t * k, h.n * k, b * k, h.tint); in1.e[0] = h.n.x; in1.e[1] = h.n.y; in1.e[2] = h.n.z; in1.e[3] = 1; d.planet[h.type].push_back(in1);  // e[3] = 1: le case non si piegano
+    }
+    for (const Plant& p : home->plants) if (p.g > .01f) {  // alberi cresciuti in un palmo
+      const V3 n = p.n, t = rot(axisAngle(n, p.rot), perp(n)), b = cross(t, n); const float g = smooth(0, 1, p.g), k = (p.type == M_GIANT ? .235f : .150f) * p.size * g * (1 + .10f * std::sin(p.g * PI));
+      Inst in1 = makeInst(n * (surf(n, nearest(n)) - .004f), t * k, n * k, b * k, plantTint(*home, p)); in1.e[0] = n.x; in1.e[1] = n.y; in1.e[2] = n.z; d.planet[p.type].push_back(in1);
     }
     if (home->giant > .01f && home->giantCell >= 0) {  // la pianta piu' grande del suo mondo
       const V3 n = cells[home->giantCell].n, t = perp(n), b = cross(t, n); const float k = 1.40f * smooth(0, 1, home->giant);
@@ -1005,6 +1009,7 @@ void Game::buildDraw() {
     if (msg.id == 3) halo(K_SUN, 0, pu);
   }
   if (crush > 0) ring(planetPos, toHead, r * (1.9f - .9f * crush), .003f, {1, 1, 1}, sat(crush * 2));
+  drawNature();
   drawMenu();
   // Testo: dietro e sopra il pianeta, rivolto verso gli occhi
   if (!msg.text.empty() && msg.t < msg.dur) {

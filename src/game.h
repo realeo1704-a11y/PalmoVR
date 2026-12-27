@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include "audio.h"
 #include "render.h"
 #include "vmath.h"
 
@@ -44,7 +45,9 @@ struct FrameInput {
 enum Kind { K_NONE, K_PLANET, K_SUN, K_MOON, K_CLOUD, K_METEOR,
             K_SPIN,    // dita posate su un mondo: lo fanno girare; tirando via si stacca un pizzico di bosco
             K_TUFT,    // il pizzico di bosco tra le dita
-            K_BODY, K_DUST, K_TIME, K_VOID, K_GAS, K_PEN, K_GALAXY, K_NEWGAL, KIND_COUNT };
+            K_BODY, K_DUST, K_TIME, K_VOID, K_GAS, K_PEN, K_GALAXY, K_NEWGAL,
+            K_SAPLING, // l'albero cresciuto nel palmo, preso con l'altra mano
+            KIND_COUNT };
 // Si sale e si scende con lo stesso gesto: due mani che schiacciano o allargano.
 enum Level { WORLD, GALAXY, UNIVERSE };
 enum Button { B_WORLD, B_GALAXY, B_UNIVERSE, B_ROOM, B_DRAW, B_GAS, B_CENTER, B_GUIDE, B_UNDO, B_CLEAR, B_DONE, BUTTON_COUNT };
@@ -54,15 +57,19 @@ struct Genes { int32_t pal = 0; float leaf = 0, sea = 0; int32_t flora = 0; floa
 struct MCell { float h = 0, m = 0, life = 0; };
 struct MTree { int cell; float size, rot, thr, g; uint8_t type; };
 struct VillageSeed { int32_t cell, target, light; };
+struct River { std::vector<V3> p; bool done = false; };                       // dalla sorgente al mare, in coordinate pianeta
+struct Print { std::vector<V3> p; float g = 0, hue = 0; };                    // l'impronta di una mano, fatta di fiori
+struct Plant { V3 n; int32_t type = 0; float rot = 0, size = 1, g = 0, hue = 0; };  // un albero cresciuto in un palmo
 struct World {
   uint32_t seed = 1; Genes g; std::string name;
   float temp = 0, life = 0, giant = 0, age = 0; int giantCell = -1, giantType = 0;
-  float storm = 0, snow = 0, cyc = 0, bolt = 0, carry = 0, flash = 0; V3 cycN{0, 1, 0}, boltN{0, 1, 0};  // meteo in corso, 1 -> 0
   float tide = 0; V3 tideN{0, 1, 0}; float cov[2] = {0, 0}; V3 covN[2]; float seedT = 12, acc = 0;
   std::vector<MCell> c; std::vector<MTree> trees; std::vector<float> geo; std::vector<uint8_t> dyn;
   bool newGeo = true, newDyn = true; int slot = -1, sprouted = 0;
   // Memoria di quando ci si e' stati dentro
   std::vector<VillageSeed> vill; uint32_t milestones = 0; bool complete = false, met = false;
+  // Cio' che ci hanno lasciato le mani
+  std::vector<River> rivers; std::vector<Print> prints; std::vector<Plant> plants; std::vector<WaterV> rib; bool newRib = true;
 };
 typedef std::shared_ptr<World> WorldP;
 enum BodyType { B_PLANET, B_STAR, B_HOLE, B_PULSAR, B_DUST, B_MOON };
@@ -72,9 +79,10 @@ struct Body {
 };
 struct Vine { uint32_t a, b; float g; };
 struct Seed { V3 p, v; uint32_t to; Genes g; float t; };
-struct Galaxy { uint32_t id = 0; std::string name; float hue = 0; std::vector<Body> bodies; std::vector<Vine> vines; V3 p, v; float spin = 0, show = 1; };
+struct Constel { std::vector<V3> stars; std::vector<std::pair<int, int>> links; };  // punti dentro la galassia: rispetto a galC e frame
+struct Galaxy { uint32_t id = 0; std::string name; float hue = 0; std::vector<Body> bodies; std::vector<Vine> vines; Constel ink; V3 p, v; float spin = 0, show = 1; };
+struct GalView { V3 c, piv; float z; V3 at(V3 p) const { return piv + (p - c) * z; } };  // la galassia come la si vede mentre si stringe
 struct Gas { V3 p, v, c; float s, ph; };
-struct Constel { std::vector<V3> stars; std::vector<std::pair<int, int>> links; };  // direzioni nel cielo, rispetto a frame
 struct Spark { V3 p, v, c; float life, max, size; int kind; };  // coordinate mondo: 0 frena, 1 cade, 2 va dritta
 struct Popup { V3 p; std::string s; float t; V3 c; float size; };
 struct Portal { V3 p, n, a, b; float r = .3f, open = 0, t = 0, life = 9, seed = 0; };
@@ -90,17 +98,19 @@ struct Hand {
   int hover = K_NONE, hidx = 0;   // cosa potrebbe prendere
   V3 offP; Q offQ;
   float depth = .5f;
+  float lost = 0;                 // da quanto le telecamere non la vedono
   float hapAmp = 0, hapDur = 0;   // richiesta di vibrazione, consumata dalla piattaforma
   bool fist = false;              // mano nuda chiusa a pugno in questo istante
   bool whole = false;             // presa a mano piena (pugno, impugnatura) invece che con le dita
   V3 palm, palmN, fwd;            // centro del palmo, verso in cui guarda, direzione delle dita
   uint32_t body = 0;              // corpo della galassia che sta toccando (0 = il mondo in mano)
   V3 start; Q q0; float t = 0, far = 0; Genes g;
-  // Gesti: cerchi col dito, dita che spargono la neve
-  V3 cirC, cirP; float cirA = 0, cirT = 0, shakeT = 9, shakeV = 0; int shakes = 0;
   void buzz(float a, float d) { if (a >= hapAmp) { hapAmp = a; hapDur = d; } }
 };
 
+struct Touch { bool on = false; V3 p, n; float alt = 9, speed = 0; int cell = 0; };  // un dito che sfiora il mondo in mano: punto (mondo), verso (pianeta), quota in metri
+struct Bird { V3 p, v; float ph = 0; };
+struct Fish { V3 n, dir; float turn = 0, ph = 0; };
 struct Cell { V3 n; float h = 0, m = 0, life = 0, sun = 0, scorch = 0, glow = 0; };
 struct Site { V3 n; int cell; float r; uint8_t type, base; bool blossom, blocked; float thr, rot, size, g, v; V3 tint; };
 struct House { V3 n; float r, rot, g, size; uint8_t type; V3 tint; };
@@ -125,7 +135,6 @@ class Game {
   void enterGalaxy(int i);
   void leaveGalaxy();
   void press(int button);
-  void doStorm(WRef r); void doSnow(WRef r); void doCyclone(WRef r, V3 n);
   void sow(WRef r, V3 n, const Genes& g, float radius);
   uint32_t crossWorlds(uint32_t a, uint32_t b);         // due mondi diventano uno
   uint32_t addBody(Body b);
@@ -171,7 +180,9 @@ class Game {
   const std::vector<Body>& bodies() const { return gals[(size_t)cur].bodies; }
   std::vector<Seed> seeds;
   std::vector<Gas> gas;
-  std::vector<Constel> constels;
+  Constel& ink() { return gals[(size_t)cur].ink; }   // le costellazioni disegnate in questa galassia
+  const Constel& ink() const { return gals[(size_t)cur].ink; }
+  V3 inkPos(V3 q) const { return galC + rot(frame, q); }
   std::vector<Spark> sparks;
   std::vector<Popup> pops;
   std::vector<Portal> portals;
@@ -180,6 +191,15 @@ class Game {
   uint32_t learned = 0;
   int notes = 0;
   V3 galC, seat, calmPos;
+  // nature.cpp: la natura che risponde
+  Touch touch[2], rub[2]; V3 dipN[2]; float dipK[2] = {0, 0};   // mare aperto dalle dita
+  std::vector<float> bloom;                             // fiori aperti da una carezza, per cella: 1 = appena, 0 = chiuso
+  std::vector<Bird> birds, guests; std::vector<Fish> fish;  // guests: lo stormo che viaggia nella galassia
+  float still[2] = {0, 0};                              // da quanto la mano e' ferma
+  float sprout = 0, closeK = 0, shellK = 0;             // albero nel palmo destro; viso vicino; mondo all'orecchio
+  V3 saplingTop() const;
+  bool plantTree(WRef r, V3 n, float grown, float hu);
+  float surf(V3 n, int cell) const;                     // raggio esatto del terreno in una direzione
   V3 seatPos(V3 l) const { return seat + rot(frame, l); }
   // Temperatura in un punto del mondo: identica a climate() negli shader.
   static float localTemp(float temp, float y, float h) { return temp + .18f - .55f * y * y - .5f * std::max(0.f, h); }
@@ -218,7 +238,7 @@ class Game {
   bool two = false;
   V3 head; Q headQ;
   FrameInput in;
-  float introT = -1, trailT = 0, galAcc = 0, squeak = 0, galScale = 1, voidD = 0, bodyD = 0, crossT = 0, clapD = 9, clapT = 0, dial = 0, dialA = 0, gasT = 0, idleT = 0, menuPin = 0, noteT = 0, homing = 0, siteScan = 0, tuftHint = 0;
+  float introT = -1, trailT = 0, galAcc = 0, squeak = 0, galScale = 1, voidD = 0, bodyD = 0, crossT = 0, dial = 0, dialA = 0, gasT = 0, idleT = 0, menuPin = 0, noteT = 0, homing = 0, siteScan = 0, tuftHint = 0;
   uint32_t nextId = 1, slotUsed[2] = {0, 0}; int guidePage = 0, penStar = -1; bool twoVoid = false, twoBody = false, penOn = false; int pressed = -1; float pressT = 0; V3 penFrom, penNow;
   std::vector<V3> gasVel; std::vector<float> scratch; V3 gasC[2]; float gasN[2] = {0, 0}, clearT = 0; V3 menuP;
 
@@ -249,13 +269,11 @@ class Game {
   void storeHome();  // ...e ritorno
   void miniStep(World& w, float dt);
   void updateMini(World& w, float dt);
-  void updateWeather(World& w, WRef r, float dt);
   void updateClimate(float dt);
   void updateGiant(World& w, float dt);
   PlanetSkin skinOf(const World& w, V3 C) const;
   void drawMini(const Body& b, V3 p, float r);
   void drawTuft(V3 p, Q q, const Genes& g, float size, float temp);
-  void drawWeather(const World& w, const WRef& r);
   WRef homeRef() { WRef r; r.w = home.get(); r.C = planetPos; r.R = R(); r.q = pq; return r; }
   WRef refOf(Body& b) { WRef r; r.w = b.w.get(); r.C = b.p; r.R = b.r; r.q = b.q; r.b = &b; return r; }
   int slotFor();
@@ -277,13 +295,23 @@ class Game {
   // sky.cpp
   void updateGas(float dt);
   void updatePen(float dt);
+  V3 penAt(const Hand& h) const;
   void updateUniverse(float dt);
-  void drawSky();
+  void drawSky(); void drawInk(); void undoInk();
+  GalView galView() const;
   V3 galaxySlot(int i) const;
-  int starAt(V3 dir) const;
+  int starAt(V3 p) const;
   const char* buttonName(int id) const;
   void icon(int id, V3 c, V3 rt, V3 up, float s, V3 col, float al);
   V3 lightCol() const;
+  // nature.cpp
+  void updateNature(float dt); void updateTouch(float dt); void updateSea(float dt); void updateRivers(float dt); void updateCaress(float dt); void updatePrints(float dt); void updateSapling(float dt); void updateFlocks(float dt); void updateShell(float dt);
+  void loadNature(); void seaDistance(); void bankOf(const River& r); void buildRibbon(const World& w, bool fine, std::vector<WaterV>& out) const; void pourRibbon(const std::vector<WaterV>& rib, V3 C, Q q, float r);
+  void drawNature(); void drawSapling(V3 p, V3 up, float g, float hu); V3 plantTint(const World& w, const Plant& p) const; int nearestMini(V3 n, int c = 0) const;
+  void planRoute(int from);
+  std::vector<int> toSea, bank, route; int routeAt = 0; std::vector<WaterV> rib; bool ribNew = true; ShellSound shellV{};
+  float reefT = 0, bankT = 0, springT[2] = {0, 0}, streamGo = 0, streamLen = 0, streamWait = 0, caressT = 0, printT[2] = {0, 0}, palmT = 0, sproutHue = 0, sproutLost = 0, leadT = 0, closeT = 0, shellSide = 1, shellT = 0, heartT = 0, heart2 = 0, guestT = 0, guestWait = 0, guestAge = 0;
+  V3 streamN, streamDir; int streamCell = 0, streamHand = 0, guestHand = 0; uint32_t guestFrom = 0; Genes guestG;
   // comuni
   void updateExtras(float dt);
   void drawExtras();
@@ -306,5 +334,6 @@ class Game {
   bool load();
 };
 
-// Cose gia' spiegate a chi gioca.
-enum Learned { L_MENU, L_CRUSH, L_GALAXY, L_DUST, L_TUFT, L_SOW, L_CLIMATE, L_STORM, L_SNOW, L_CYCLONE, L_TIME, L_NIGHT, L_MOON, L_GIANT, L_VINE, L_CROSS, L_GAS, L_UNIVERSE, L_DRAW, L_STAR, L_OLD, L_ENTER, L_FIST };
+// Cose gia' spiegate a chi gioca. I posti sono nel salvataggio: non vanno spostati (i tre liberi erano il meteo della 0.1.2).
+enum Learned { L_MENU, L_CRUSH, L_GALAXY, L_DUST, L_TUFT, L_SOW, L_CLIMATE, L_FREE1, L_FREE2, L_FREE3, L_TIME, L_NIGHT, L_MOON, L_GIANT, L_VINE, L_CROSS, L_GAS, L_UNIVERSE, L_DRAW, L_STAR, L_OLD, L_ENTER, L_FIST,
+               L_SEA, L_RIVER, L_CARESS, L_NEAR, L_FLOCK, L_PRINT, L_SAPLING, L_SHELL };  // 31 posti: il prossimo e' l'ultimo

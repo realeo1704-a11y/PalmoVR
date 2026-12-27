@@ -207,7 +207,9 @@ void android_main(android_app* a) {
   std::string save = std::string(a->activity->internalDataPath ? a->activity->internalDataPath : ".") + "/mondo.sav";
   s.game.init(save.c_str());
 #ifdef PALMO_PROVA  // solo nell'APK per emulatore: subito una galassia piena, per provare il driver grafico
-  s.game.tutorial = 3; s.game.learned = ~0u; s.game.leaveWorld();
+  s.game.tutorial = 3; s.game.learned = ~0u;
+  { World& w = *s.game.home; River r; for (int i = 0; i < 26; i++) r.p.push_back(norm(V3{std::sin(i * .035f), .45f + .04f * std::sin(i * .7f), std::cos(i * .035f)})); r.done = true; w.rivers.push_back(r); Print q; q.g = 1; for (int i = 0; i < 20; i++) q.p.push_back(norm(V3{.10f * std::sin(i * 2.4f), .1f * std::cos(i * 1.7f), 1})); w.prints.push_back(q); for (MCell& c : w.c) { c.m = .8f; c.life = .7f; } for (int i = 0; i < 4; i++) { Plant k; k.n = norm(V3{std::sin(i * 1.5f), .3f, std::cos(i * 1.5f)}); k.type = M_GIANT; k.g = 1; k.hue = .25f * i; w.plants.push_back(k); } }
+  s.game.leaveWorld();
   for (int i = 0; i < 6; i++) { Genes g; g.pal = i % 4; g.flora = i % 4; g.leaf = .15f * i; g.ring = i & 1; Body b; b.r = .042f; b.m = .03f; b.w = s.game.makeWorld(100u + (uint32_t)i, g, .7f); b.p = s.game.galC + V3{.20f * ((float)i - 2.5f), 0, .3f * (i & 1 ? 1.f : -1.f)}; const uint32_t id = s.game.addBody(b); s.game.circularize(*s.game.body(id), 1); }
   s.game.press(B_GAS);
 #endif

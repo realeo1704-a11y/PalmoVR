@@ -38,7 +38,7 @@ void Game::enterWorld(uint32_t id, bool hands) {
   Body* b = body(id); if (!b || !b->w || level == WORLD) return;
   WorldP w = b->w; const V3 p = b->p; const float r = b->r * b->show; const Q q = b->q;
   b->show = 1; b->trail.clear();
-  home = w; homeId = id; level = WORLD; gasOn = false; galScale = 1;
+  home = w; homeId = id; level = WORLD; gasOn = drawing = false; galScale = 1;
   loadHome0();
   pq = q; planetPos = p; planetVel = planetAng = {}; scale = clampf(hands ? r / BASE_R : 1.f, .55f, 1.4f); viewScale = r / BASE_R; homing = 3.5f; crush = 0; two = false;
   sunP = norm(sunP) * clampf(orbitFor(2.62f, w->temp), 1.62f, 4.3f);
@@ -171,7 +171,7 @@ void Game::updateGalaxy(float dt) {
     if (!b.w && b.type == B_PLANET) { b.gone = true; continue; }
     if (b.w) {
       if (!grab) b.q = normq(axisAngle(rot(frame, {.12f, 1, 0}), T * .32f) * b.q);
-      updateMini(*b.w, T); updateWeather(*b.w, refOf(b), dt); updateGiant(*b.w, T);
+      updateMini(*b.w, T); updateGiant(*b.w, T);
       // Orchestra: una nota ogni volta che passa un quarto di giro, ma solo quanti ne merita la sua vita.
       if (!grab && b.cool <= 0) { const V3 l = rot(conj(frame), b.p - galC); const float a = std::atan2(l.x, l.z) / (2 * PI) + .5f; const int parts = b.w->life < .05f ? 1 : b.w->life < .3f ? 2 : b.w->life < .55f ? 3 : 4, q0 = (int)(b.ang * parts), q1 = (int)(a * parts); if (q0 != q1 && level == GALAXY) sing(b); b.ang = a; }
       if (b.trail.empty() || len(b.trail.back() - b.p) > .016f) { b.trail.push_back(b.p); if (b.trail.size() > 26) b.trail.erase(b.trail.begin()); }
@@ -240,12 +240,17 @@ void Game::updateVines(float dt) {
 
 // ================================================================ disegno
 
+// Stringendo tutta la galassia, quello che contiene si raccoglie tra i pugni: pianeti e disegni insieme.
+GalView Game::galView() const {
+  const V3 mid = twoVoid ? mix(hand[0].p, hand[1].p, .5f) : gals[cur].p;
+  return {galC, galScale < .98f || uni > .01f ? mix(galC, mid, smooth(1, .4f, galScale)) : galC, galScale * (1 - .8f * uni)};
+}
+
 void Game::drawGalaxy() {
   if (gal < .01f) return;
-  DrawList& d = draw; const float k = smooth(0, 1, gal) * (1 - smooth(0, .9f, uni)), z = galScale * (1 - .8f * uni);
+  DrawList& d = draw; const float k = smooth(0, 1, gal) * (1 - smooth(0, .9f, uni));
   if (k < .02f) return;
-  const V3 mid = twoVoid ? mix(hand[0].p, hand[1].p, .5f) : gals[cur].p; const V3 piv = galScale < .98f || uni > .01f ? mix(galC, mid, smooth(1, .4f, galScale)) : galC;
-  auto P = [&](V3 p) { return piv + (p - galC) * z; };
+  const GalView g = galView(); const float z = g.z; auto P = [&](V3 p) { return g.at(p); };
   for (const Body& b : bodies()) {
     if (b.id == homeId && level == WORLD) continue;
     const V3 p = P(b.p); const float r = b.r * b.show * k * z;
@@ -266,7 +271,7 @@ void Game::drawGalaxy() {
       const float s = std::max(r, .002f); d.world[M_PUFF].push_back(makeInst(p, {s, 0, 0}, {0, s, 0}, {0, 0, s}, {.80f, .80f, .88f}, 0, .1f)); point(p, s * 2.6f, ICE, b.birth ? .7f : .14f);
     } else if (b.w) {
       if (b.birth && b.t > 5.2f) { d.world[M_BALL].push_back(makeInst(p, {r, 0, 0}, {0, r, 0}, {0, 0, r}, {1, .74f, .34f}, 2.2f)); point(p, r * 5, STAR, .8f); }
-      else { Body c = b; drawMini(c, p, r); drawWeather(*b.w, [&] { WRef q; q.w = b.w.get(); q.C = p; q.R = r; q.q = b.q; q.b = const_cast<Body*>(&b); return q; }()); }
+      else drawMini(b, p, r);
       if (b.trail.size() > 1 && k > .5f && !b.birth && b.show < 1.3f) { const V3 c = mix(ICE, hue(b.w->g.glow), .35f); for (size_t i = 0; i + 1 < b.trail.size(); i++) line(P(b.trail[i]), P(b.trail[i + 1]), .0014f, c, .38f * (float)i / b.trail.size() * k); line(P(b.trail.back()), p, .0014f, c, .38f * k); }
       bool near = false; for (const Hand& h : hand) near |= h.active && ((!h.held && h.hover == K_BODY && h.hidx < (int)bodies().size() && bodies()[h.hidx].id == b.id) || (h.held && h.body == b.id && h.kind == K_BODY && !twoBody));
       if (near && !b.birth) { const V3 n = norm(head - p); ring(p, n, r * 1.28f + .003f, .0012f, WARM, .7f, 28); const float y = r * 1.4f + .020f; label(b.w->name, p + V3{0, -y, 0}, .012f, STAR, .95f); label(climateName(b.w->temp), p + V3{0, -y - .016f, 0}, .0080f, b.w->temp > .5f ? EMBER : b.w->temp < -.35f ? ICE : MINT, .9f); }

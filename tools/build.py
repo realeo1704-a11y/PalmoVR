@@ -2,7 +2,7 @@
 """PALMO - build senza Gradle.
 
   python tools/build.py web          -> build/web/index.html (gioco nel browser)
-  python tools/build.py test         -> compila ed esegue le prove con node
+  python tools/build.py test [--mem] -> compila ed esegue le prove con node (--mem: controlla anche la memoria)
   python tools/build.py xrtest       -> build/xrtest/index.html (strato OpenXR contro un runtime finto)
   python tools/build.py apk          -> dist/palmo-<versione>.apk (Quest, arm64)
   python tools/build.py apk --emu    -> build/palmo-emu.apk (anche x86_64, per l'emulatore)
@@ -22,7 +22,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 B = os.path.join(ROOT, "build")
-SIM = ["audio", "galaxy", "game", "gestures", "hands", "ico", "save", "sky", "worlds"]  # senza grafica: e' quello che provano i test
+SIM = ["audio", "galaxy", "game", "gestures", "hands", "ico", "nature", "save", "sky", "worlds"]  # senza grafica: e' quello che provano i test
 GAME = SIM + ["meshes", "render"]
 CXX = ["-std=c++17", "-O2", "-Wall", "-Wextra", "-Wno-unused-parameter", "-Wno-missing-field-initializers"]
 NT = os.name == "nt"
@@ -101,11 +101,16 @@ def xrtest():
 
 def test():
     cc, env, node = emscripten()
-    out = os.path.join(B, "test")
-    objs = compile_all(cc, CXX, src(*SIM) + [os.path.join(ROOT, "tests", "test_game.cpp")], os.path.join(out, "obj"), env)
+    mem = "--mem" in sys.argv  # stesse prove, ma ogni accesso alla memoria e ogni conto non valido viene segnalato
+    if mem:
+        sys.argv.remove("--mem")
+    safe = ["-fsanitize=address,undefined"] if mem else []
+    out = os.path.join(B, "test-mem" if mem else "test")
+    objs = compile_all(cc, CXX + safe, src(*SIM) + [os.path.join(ROOT, "tests", "test_game.cpp")], os.path.join(out, "obj"), env)
     js = os.path.join(out, "test.js")
-    run(cc + ["-O2"] + objs + ["-o", js, "-sALLOW_MEMORY_GROWTH=1", "-sENVIRONMENT=node", "-sEXIT_RUNTIME=1", "-sNODERAWFS=1"], env)
-    names = sys.argv[2:] or ["mondo", "presa", "partita", "bigbang", "mani", "comfort", "audio", "menu", "crescita", "trapianto", "clima", "meteo", "incrocio", "galassia", "nebulosa", "disegno", "vecchi"]
+    run(cc + ["-O2"] + safe + objs + ["-o", js, "-sALLOW_MEMORY_GROWTH=1", "-sENVIRONMENT=node", "-sEXIT_RUNTIME=1", "-sNODERAWFS=1"], env)
+    names = sys.argv[2:] or ["mondo", "presa", "partita", "bigbang", "mani", "comfort", "audio", "menu", "crescita", "trapianto", "clima", "palmi", "incrocio", "galassia", "nebulosa", "disegno", "vecchi",
+                             "mare", "fiumi", "carezza", "impronta", "albero", "stormi", "orecchio", "vuota", "caso"]
 
     def one(n):  # ogni prova nel suo processo e nella sua cartella: indipendenti, quindi in parallelo
         d = os.path.join(out, "run_" + n)

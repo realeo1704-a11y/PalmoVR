@@ -1,4 +1,4 @@
-// PALMO - i pulsanti nel palmo sinistro e il meteo fatto con le mani.
+// PALMO - i pulsanti nel palmo sinistro, e il palmo che fa buio.
 #include "audio.h"
 #include "font.h"
 #include "game.h"
@@ -13,13 +13,17 @@ const char* const GUIDE[][2] = {
     {"PIZZICA E TIRA VIA", "UN PIZZICO DI BOSCO, DA POSARE ALTROVE"},
     {"PIZZICO NEL VUOTO", "NELLA GALASSIA NASCE UN MONDO: PI" U_GRAVE " TIENI, PI" U_GRAVE " CRESCE"},
     {"PIZZICO BREVE ACCANTO", "A UN MONDO: NASCE UNA LUNA"},
-    {"BATTI LE MANI", "ARRIVA IL TEMPORALE"},
-    {"GIRA UN DITO IN TONDO", "SOPRA UN MONDO: NASCE UN CICLONE CHE PORTA I SEMI"},
-    {"SFREGA LE DITA", "SOPRA UN MONDO, COME COL SALE: NEVICA"},
     {"PUGNO NEL VUOTO", "GIRA IL POLSO: IL TEMPO CORRE O SI FERMA"},
     {"COPRI UN MONDO COL PALMO", "GLI FAI BUIO E IL BOSCO SI ACCENDE"},
     {"DUE MONDI, UNO PER MANO", "PREMILI PIANO: SI INCROCIANO"},
-    {"DUE PUGNI NEL VUOTO", "STRINGILI: TUTTA LA GALASSIA IN UN PALMO"}};
+    {"DUE PUGNI NEL VUOTO", "STRINGILI: TUTTA LA GALASSIA IN UN PALMO"},
+    {"ACCAREZZA IL BOSCO", "DIETRO LA MANO SI APRONO I FIORI"},
+    {"IMMERGI LE DITA NEL MARE", "L'ACQUA SI APRE, E SOTTO CRESCONO I CORALLI"},
+    {"UN DITO FERMO SU UNA MONTAGNA", "NASCE UN FIUME CHE SEGUE IL DITO FINO AL MARE"},
+    {"POSA LA MANO SUL MONDO", "TIENILA FERMA: RESTA LA TUA IMPRONTA DI FIORI"},
+    {"PALMO DESTRO IN SU, APERTO", "TI CRESCE UN ALBERO: ACCOSTALO A UN MONDO"},
+    {"IL MONDO ALL'ORECCHIO", "COME UNA CONCHIGLIA: SENTI COSA C'" E_GRAVE " DENTRO"},
+    {"UN DITO ACCANTO A UN MONDO VIVO", "UNO STORMO TI SEGUE: PORTALO SU UN ALTRO"}};
 constexpr int GUIDES = sizeof GUIDE / sizeof *GUIDE;
 }  // namespace
 
@@ -41,12 +45,12 @@ void Game::press(int id) {
     case B_GALAXY: if (level == WORLD) leaveWorld(); else if (level == UNIVERSE) enterGalaxy(cur); break;
     case B_UNIVERSE: if (level == GALAXY) { gals[cur].p = seatPos({0, -.15f, -.62f}); leaveGalaxy(); } break;
     case B_ROOM: wantRoom = !wantRoom; audioEvent(SFX_WHOOSH, 0, .8f, 0); break;
-    case B_DRAW: drawing = true; if (constels.empty()) constels.push_back({}); if (teachOnce(L_DRAW)) say("DISEGNA NEL CIELO", in.flat ? "CLICCA E TRASCINA DA STELLA A STELLA" : "PIZZICA UN PUNTO LONTANO E TRASCINA", 7, 82); break;
+    case B_DRAW: if (level != GALAXY) break; drawing = true; gasOn = false; if (teachOnce(L_DRAW)) say("DISEGNA NELLA GALASSIA", in.flat ? "CLICCA E TRASCINA DA STELLA A STELLA" : "PIZZICA DOVE VUOI UNA STELLA, E TRASCINA", 7, 82); break;
     case B_GAS: gasOn = !gasOn; if (gasOn && teachOnce(L_GAS)) say("MUOVI IL GAS CON LE MANI", "STRINGILO IN UN PUGNO: NASCE UNA STELLA DI QUEL COLORE", 9, 83); break;
     case B_CENTER: recenter(); break;
     case B_GUIDE: guide(); break;
-    case B_UNDO: if (!constels.empty()) { Constel& c = constels.back(); if (!c.links.empty()) { const std::pair<int, int> e = c.links.back(); c.links.pop_back(); for (int n = 0; n < 2 && !c.stars.empty(); n++) { const int k = (int)c.stars.size() - 1; bool used = k != e.first && k != e.second; for (auto& l : c.links) used |= l.first == k || l.second == k; if (!used) c.stars.pop_back(); } } else if (!c.stars.empty()) c.stars.pop_back(); } break;
-    case B_CLEAR: if (clearT > 0) { constels.clear(); constels.push_back({}); clearT = 0; } else clearT = 3; break;
+    case B_UNDO: undoInk(); break;
+    case B_CLEAR: if (clearT > 0) { ink() = {}; penStar = -1; clearT = 0; } else clearT = 3; break;
     case B_DONE: drawing = false; save(); break;
     default: break;
   }
@@ -71,9 +75,9 @@ void Game::updateMenu(float dt) {
 
   int ids[6], n = 0; bool any = false; for (const Body& b : bodies()) any |= b.w != nullptr && !b.birth;
   if (drawing) for (int k : {B_DONE, B_UNDO, B_CLEAR}) ids[n++] = k;
-  else if (level == WORLD) { for (int k : {B_GALAXY, B_DRAW, B_GUIDE, B_CENTER}) ids[n++] = k; }
+  else if (level == WORLD) { for (int k : {B_GALAXY, B_GUIDE, B_CENTER}) ids[n++] = k; }
   else if (level == GALAXY) { if (any) ids[n++] = B_WORLD; for (int k : {B_UNIVERSE, B_GAS, B_DRAW, B_GUIDE}) ids[n++] = k; }
-  else for (int k : {B_GALAXY, B_DRAW, B_GUIDE, B_CENTER}) ids[n++] = k;
+  else for (int k : {B_GALAXY, B_GUIDE, B_CENTER}) ids[n++] = k;
   if (in.canRoom && n < 6 && !drawing) ids[n++] = B_ROOM;
 
   const V3 at = in.flat ? V3{} : l.active ? l.palm + l.palmN * .035f + V3{0, .030f, 0} : head + rot(headQ, {-.08f, -.16f, -.42f});
@@ -102,56 +106,22 @@ void Game::updateMenu(float dt) {
   }
 }
 
-// ================================================================ meteo con le mani
+// ================================================================ il palmo che fa buio
 
 void Game::updateGestures(float dt) {
+  for (int s = 0; s < 2; s++) still[s] = len(hand[s].v) < .10f ? still[s] + dt : 0.f;
   if (level == UNIVERSE || introT >= 0 || drawing || gasOn) return;
-  // --- buio: un palmo aperto accostato al mondo ---
+  // Un palmo aperto accostato al mondo
   auto shade = [&](World& w, V3 C, float r) {
     for (int s = 0; s < 2; s++) {
       const Hand& h = hand[s]; float k = 0;
-      if (h.active && !in.flat && !(h.held && h.kind != K_NONE) && h.grab < .6f) { const V3 o = h.palm - C; const float d = len(o) - r; k = smooth(.115f, .050f, d) * smooth(.15f, .55f, dot(h.palmN, norm(-o))); if (k > .05f) w.covN[s] = norm(o); }
+      if (h.active && !in.flat && !(h.held && h.kind != K_NONE) && h.grab < .6f) { const V3 o = h.palm - C; const float d = len(o) - r; k = smooth(.115f, .050f, d) * smooth(.15f, .55f, dot(h.palmN, norm(-o))) * smooth(.18f, .45f, still[s]) * (sprout > 0 && s == 1 ? 0.f : 1.f);  // se si muove accarezza, non copre
+        if (k > .05f) w.covN[s] = norm(o); }
       w.cov[s] += (k - w.cov[s]) * damp(5, dt); if (w.cov[s] < .004f) w.cov[s] = 0;
       if (w.cov[s] > .7f && w.life > .25f && teachOnce(L_NIGHT)) { say("DI NOTTE IL BOSCO SI ACCENDE", "", 5, 84); audioEvent(SFX_HUM, 293, .12f, pan(C)); }
     }
   };
   if (level == WORLD) shade(*home, planetPos, R()); else for (Body& b : bodies()) if (b.w && !b.birth) shade(*b.w, b.p, b.r);
-
-  // --- temporale: le mani battono ---
-  const Hand &a = hand[0], &b = hand[1]; clapT = std::max(0.f, clapT - dt);
-  if (a.active && b.active && !in.flat && !(a.held && a.kind != K_NONE) && !(b.held && b.kind != K_NONE)) {
-    const float d = len(a.palm - b.palm), v = dot(a.v - b.v, norm(b.palm - a.palm)), lim = a.joints || b.joints ? .095f : .175f;
-    if (d < lim && clapD >= lim && v > .55f && clapT <= 0 && menuK < .5f) {
-      clapT = 1.2f; const V3 m = mix(a.palm, b.palm, .5f); WRef r = worldNear(m, level == WORLD ? 9 : .30f);
-      if (!r.w && level == GALAXY) { float best = .5f; for (Body& k : bodies()) if (k.w && !k.birth) { const float q = angleBetween(k.p - head, rot(headQ, {0, 0, -1})); if (q < best) { best = q; r = refOf(k); } } }
-      if (r.w) { doStorm(r); hand[0].buzz(1, .15f); hand[1].buzz(1, .15f); }
-    }
-    clapD = d;
-  } else clapD = 9;
-
-  for (int s = 0; s < 2; s++) {
-    Hand& h = hand[s]; if (!h.active || (s == 0 && in.flat)) continue;
-    const bool busy = h.held && h.kind != K_NONE && h.kind != K_DUST; h.shakeT += dt; h.cirT = std::max(0.f, h.cirT - dt);
-    const V3 tip = in.flat ? h.p : h.j[J_INDEX + 4]; WRef r;
-    if (in.flat) { if (level == WORLD && rayDist(in, planetPos) < R() * 1.35f && !in.press) r = homeRef(); else if (level == GALAXY && !in.press) for (Body& k : bodies()) if (k.w && !k.birth && rayDist(in, k.p) < k.r + .05f) r = refOf(k); }
-    else r = worldNear(tip, level == WORLD ? .17f : .13f);
-    const V3 v = dt > 0 ? (tip - h.cirP) * (1 / dt) : V3{}; h.cirP = tip;
-    if (!r.w || busy) { h.cirA *= std::exp(-dt * 5); h.shakes = 0; h.cirC = v; continue; }
-    const V3 n = in.flat ? norm(head - r.C) : norm(tip - r.C); const float sp = len(v);
-    // --- ciclone: la direzione del dito gira sempre dalla stessa parte ---
-    if (sp > .10f && sp < 3 && len(h.cirC) > .05f) {
-      const V3 p = flatten(h.cirC, n), q = flatten(v, n); if (len(p) > 1e-3f && len(q) > 1e-3f) h.cirA += clampf(std::atan2(dot(cross(p, q), n), dot(p, q)), -.8f, .8f);
-    }
-    h.cirA *= std::exp(-dt * (sp > .10f ? .55f : 3.f)); if (sp > .05f) h.cirC = mix(h.cirC, v, damp(24, dt));
-    if (std::fabs(h.cirA) > 2 * PI * 1.55f && h.cirT <= 0) { h.cirA = 0; h.cirT = 2; h.shakes = 0; doCyclone(r, n); h.buzz(.7f, .2f); continue; }
-    // --- neve: dita che si sfregano o mano che scuote, avanti e indietro in fretta ---
-    V3 q = v; float lim = .16f;
-    if (h.joints) { const V3 g = h.j[J_THUMB + 3] - h.j[J_INDEX + 4]; const V3 dg = dt > 0 ? (g - h.start) * (1 / dt) : V3{}; if (!h.held || h.kind == K_NONE) h.start = g; if (sp < .16f) { q = dg; lim = .055f; } }
-    if (len(q) > lim && len(q) < 1.8f) {
-      const V3 u = norm(q); if (dot(u, h.offP) < -.35f || h.shakes == 0) { h.shakes = h.shakeT < .30f ? h.shakes + 1 : 1; h.shakeT = 0; if (h.shakes > 1) h.cirA *= .5f; h.offP = u; }
-      if (h.shakes >= 7) { h.shakes = 0; doSnow(r); h.buzz(.4f, .15f); }
-    } else if (h.shakeT > .35f) h.shakes = 0;
-  }
 }
 
 // ================================================================ disegno

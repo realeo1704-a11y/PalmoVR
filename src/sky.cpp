@@ -5,7 +5,7 @@
 #include "game_util.h"
 
 namespace {
-constexpr int GX = 14, GY = 8, GZ = 12, GASN = 470; constexpr float CELL = .145f, SKY_R = 7.f;
+constexpr int GX = 14, GY = 8, GZ = 12, GASN = 470; constexpr float CELL = .145f;
 }
 
 V3 Game::lightCol() const {
@@ -51,28 +51,62 @@ void Game::updateGas(float dt) {
 
 // ================================================================ costellazioni
 
-int Game::starAt(V3 dir) const { if (constels.empty()) return -1; int b = -1; float best = .048f; const Constel& c = constels.back(); for (int i = 0; i < (int)c.stars.size(); i++) { const float a = angleBetween(rot(frame, c.stars[i]), dir); if (a < best) { best = a; b = i; } } return b; }
+// Si disegna nello spazio della galassia, nel punto esatto in cui sta la mano. Le stelle disegnate non hanno massa ne' corpo:
+// i pianeti ci passano in mezzo e non se ne accorgono.
+V3 Game::penAt(const Hand& h) const {
+  if (!in.flat) return h.p;
+  const V3 n = rot(frame, {0, 0, -1}); const float k = dot(in.rayD, n);  // col puntatore: sul piano che taglia la galassia a meta'
+  return in.rayO + in.rayD * (k > .2f ? clampf(dot(galC - in.rayO, n) / k, .3f, 3.f) : .95f);
+}
 
-// Si disegna sul fondo del cielo: conta la direzione, non la distanza. I pianeti stanno davanti e non ci sbattono mai.
+int Game::starAt(V3 p) const {
+  int b = -1; float best = .034f; const Constel& c = ink();
+  for (int i = 0; i < (int)c.stars.size(); i++) { const float d = len(inkPos(c.stars[i]) - p); if (d < best) { best = d; b = i; } }
+  return b;
+}
+
 void Game::updatePen(float) {
-  if (!drawing) return;
-  if (constels.empty()) constels.push_back({});
-  Constel& c = constels.back();
+  if (!drawing || level != GALAXY) { penOn = false; return; }
+  Constel& c = ink();
+  if (penStar >= (int)c.stars.size()) { penStar = -1; penOn = false; }  // annullato mentre si disegnava: la stella di partenza non c'e' piu'
+  auto star = [&](V3 p) {
+    int i = starAt(p);
+    if (i < 0 && c.stars.size() < 400) { c.stars.push_back(rot(conj(frame), p - galC)); i = (int)c.stars.size() - 1; audioEvent(SFX_CHIME, audioNote(4 + i % 11), .22f, pan(p)); boom(p, STAR, 10, .10f, .6f, .006f); }
+    return i;
+  };
+  auto link = [&](int a, int b) { if (a < 0 || b < 0 || a == b) return; for (auto& l : c.links) if ((l.first == a && l.second == b) || (l.second == a && l.first == b)) return; c.links.push_back({a, b}); };
   for (Hand& h : hand) {
-    if (!h.active) continue; const V3 d = in.flat ? in.rayD : norm(h.p - head);
-    auto star = [&]() { int i = starAt(d); if (i < 0 && c.stars.size() < 400) { c.stars.push_back(rot(conj(frame), d)); i = (int)c.stars.size() - 1; audioEvent(SFX_CHIME, audioNote(4 + i % 11), .22f, pan(h.p)); h.buzz(.5f, .04f); boom(head + d * 2.5f, STAR, 10, .3f, .6f, .02f); } return i; };
-    if (h.held && h.kind == K_PEN) {
-      if (!penOn) { penOn = true; penStar = star(); }
-      penNow = d;
-      // Fermandosi un attimo su un punto si posa una stella e il tratto continua da li'.
-      h.far = len(h.v) < .10f ? h.far + in.dt : 0; if (h.far > .55f && penStar >= 0 && angleBetween(rot(frame, c.stars[penStar]), d) > .06f) { const int k = star(); if (k >= 0 && k != penStar) { c.links.push_back({penStar, k}); penStar = k; } h.far = 0; }
-      return;
-    }
+    if (!h.active || !h.held || h.kind != K_PEN) continue;
+    const V3 p = penAt(h);
+    if (!penOn) { penOn = true; penStar = star(p); h.buzz(.5f, .04f); }
+    penNow = p;
+    // Fermandosi un attimo su un punto si posa una stella e il tratto continua da li'.
+    h.far = len(h.v) < .10f ? h.far + in.dt : 0;
+    if (h.far > .55f && penStar >= 0 && len(inkPos(c.stars[penStar]) - p) > .042f) { const int k = star(p); link(penStar, k); if (k >= 0) penStar = k; h.far = 0; h.buzz(.5f, .04f); }
+    return;
   }
   if (penOn) {  // lasciato: l'ultima stella chiude il tratto
-    penOn = false; const V3 d = penNow; if (penStar >= 0 && penStar < (int)c.stars.size() && angleBetween(rot(frame, c.stars[penStar]), d) > .050f) { int k = starAt(d); if (k < 0) { c.stars.push_back(rot(conj(frame), d)); k = (int)c.stars.size() - 1; audioEvent(SFX_CHIME, audioNote(4 + k % 11), .22f, 0); } if (k != penStar) { bool dup = false; for (auto& l : c.links) dup |= (l.first == k && l.second == penStar) || (l.second == k && l.first == penStar); if (!dup) c.links.push_back({penStar, k}); } }
+    penOn = false; if (penStar >= 0 && penStar < (int)c.stars.size() && len(inkPos(c.stars[penStar]) - penNow) > .036f) link(penStar, star(penNow));
     penStar = -1; save();
   }
+}
+
+// L'ultimo tratto, con le stelle rimaste senza legami.
+void Game::undoInk() {
+  Constel& c = ink(); if (c.links.empty()) { if (!c.stars.empty()) c.stars.pop_back(); return; }
+  const std::pair<int, int> e = c.links.back(); c.links.pop_back();
+  while (!c.stars.empty()) { const int k = (int)c.stars.size() - 1; bool used = k != e.first && k != e.second; for (auto& l : c.links) used |= l.first == k || l.second == k; if (used) break; c.stars.pop_back(); }
+}
+
+void Game::drawInk() {
+  const float k = smooth(0, 1, gal) * (1 - smooth(0, .9f, uni)); if (k < .02f) return;
+  const Constel& c = ink(); const float al = drawing ? 1.f : .80f, z = galView().z;
+  auto P = [&](V3 q) { return galView().at(inkPos(q)); }; auto near = [&](V3 p) { return smooth(.10f, .22f, len(p - head)); };  // niente luci addosso agli occhi
+  for (size_t i = 0; i < c.stars.size(); i++) { const V3 p = P(c.stars[i]); const float tw = (.78f + .22f * std::sin(time * 2.1f + i * 1.7f)) * al * k * near(p); point(p, .0150f * z, {1, .93f, .78f}, tw); point(p, .042f * z, ICE, .20f * tw); }
+  for (const auto& l : c.links) if (l.first < (int)c.stars.size() && l.second < (int)c.stars.size()) { const V3 a = P(c.stars[l.first]), b = P(c.stars[l.second]), e = norm(b - a) * std::min(.011f * z, len(b - a) * .3f); line(a + e, b - e, .0017f * z, ICE, .55f * al * k * std::min(near(a), near(b))); }
+  if (!drawing) return;
+  if (penOn && penStar >= 0 && penStar < (int)c.stars.size()) { line(P(c.stars[penStar]), penNow, .0020f, STAR, .85f); point(penNow, .020f, STAR, .85f); }
+  for (const Hand& h : hand) if (h.active && !(h.held && h.kind == K_PEN) && (!in.flat || &h == &hand[1])) { const V3 p = penAt(h); const int s = starAt(p); const V3 q = s >= 0 ? P(c.stars[s]) : p; ring(q, norm(head - q), s >= 0 ? .017f : .009f, .0011f, s >= 0 ? WARM : ICE, s >= 0 ? .95f : .55f, 22); }
 }
 
 // ================================================================ le galassie da fuori
@@ -81,7 +115,7 @@ V3 Game::galaxySlot(int i) const { const float a = (i - (gals.size() - 1) * .5f)
 
 void Game::leaveGalaxy() {
   if (level != GALAXY) return;
-  level = UNIVERSE; gasOn = false; timeK = 1; twoVoid = twoBody = false; for (Hand& h : hand) h.kind = K_NONE;
+  level = UNIVERSE; gasOn = drawing = false; timeK = 1; twoVoid = twoBody = false; for (Hand& h : hand) h.kind = K_NONE;
   Galaxy& g = gals[cur]; g.show = 1.6f; audioEvent(SFX_WHOOSH, 0, .9f, 0); audioEvent(SFX_HUM, 110, .3f, 0); boom(g.p, hue(g.hue), 120, .7f, 1.2f, .010f);
   for (Hand& h : hand) h.buzz(1, .25f);
   if (teachOnce(L_UNIVERSE)) say(g.name.c_str(), "UN PIZZICO NEL VUOTO NE CREA UN'ALTRA, DUE MANI LA RIAPRONO", 10, 85);
@@ -115,20 +149,13 @@ void Game::drawSky() {
   // Gas
   for (const Gas& g : gas) { point(g.p, -(.082f + .024f * std::sin(g.ph * 3)), g.c, .150f * sat(g.s) * (1 + .8f * sat(len(g.v) * 1.6f))); if (g.ph > 7.2f) point(g.p, .007f, mix(g.c, {1, 1, 1}, .5f), .8f * sat(g.s)); }  // sbuffi larghi, e qualche granello che luccica
   for (int s = 0; s < 2; s++) if (hand[s].held && hand[s].kind == K_GAS) { const V3 c = gasN[s] > 0 ? gasC[s] * (1 / gasN[s]) : ICE; const float k = .012f + .030f * sat(gasN[s] / 200); point(hand[s].p, k * 3, c, .9f); point(hand[s].p, k * 1.2f, {1, 1, 1}, sat(gasN[s] / 60)); if (gasN[s] >= 40) ring(hand[s].p, norm(head - hand[s].p), k * 2.2f, .0014f, STAR, .8f, 26); }
-  // Costellazioni
-  if (!constels.empty()) for (const Constel& c : constels) {
-    auto P = [&](V3 q) { return seat + rot(frame, q) * SKY_R; }; const float al = drawing ? 1.f : .85f;
-    for (size_t i = 0; i < c.stars.size(); i++) { const V3 p = P(c.stars[i]); const float tw = .78f + .22f * std::sin(time * 2.1f + i * 1.7f); point(p, .115f, {1, .93f, .78f}, tw * al); point(p, .30f, ICE, .16f * tw * al); }
-    for (const auto& l : c.links) if (l.first < (int)c.stars.size() && l.second < (int)c.stars.size()) { const V3 a = P(c.stars[l.first]), b = P(c.stars[l.second]), e = norm(b - a) * .12f; line(a + e, b - e, .017f, ICE, .50f * al); }
-    if (drawing && penOn && penStar >= 0 && penStar < (int)c.stars.size()) { line(P(c.stars[penStar]), seat + penNow * SKY_R, .020f, STAR, .8f); point(seat + penNow * SKY_R, .16f, STAR, .8f); }
-  }
-  if (drawing) for (const Hand& h : hand) if (h.active && !(h.held && h.kind == K_PEN)) { const V3 dir = in.flat ? in.rayD : norm(h.p - head), p = seat + dir * SKY_R; const int k = starAt(dir); ring(k >= 0 ? seat + rot(frame, constels.back().stars[k]) * SKY_R : p, dir * -1.f, k >= 0 ? .22f : .13f, .012f, k >= 0 ? WARM : ICE, k >= 0 ? .9f : .45f, 24); }
   // Galassie
   if (uni > .01f) for (int i = 0; i < (int)gals.size(); i++) {
     const Galaxy& g = gals[i]; const float k = smooth(0, 1, uni) * g.show, r = .082f * k; const V3 up = rot(frame, norm({.25f * std::sin(g.id * 1.7f), .82f, .52f})), x = perp(up), y = cross(up, x); const V3 c1 = hue(g.hue), c2 = hue(g.hue + .22f);
     for (int j = 0; j < 230; j++) { const float t = hash1(j * 3u + g.id * 977u), q = std::sqrt(t), a = q * 5.2f + (j & 1 ? PI : 0) + (hash1(j * 3u + 1) - .5f) * .85f - g.spin; const V3 p = g.p + (x * std::cos(a) + y * std::sin(a)) * (r * q) + up * (r * .10f * (hash1(j * 3u + 2) - .5f) * (1.3f - q)); point(p, r * (.030f + .055f * hash1(j * 7u)), mix(mix(mix(STAR, c1, sat(q * 2)), c2, sat(q * 2 - 1)), {1, 1, 1}, .30f), .75f * uni); }
     for (int j = 0; j < 14; j++) { const float a = j * 2.4f - g.spin * .8f, q = .15f + .75f * j / 14; point(g.p + (x * std::cos(a) + y * std::sin(a)) * (r * q), -r * .34f, mix(c1, c2, q), .22f * uni); }
     point(g.p, r * .75f, mix(STAR, c1, .3f), .55f * uni); point(g.p, r * .22f, {1, 1, 1}, .8f * uni);
+    for (const auto& l : g.ink.links) if (l.first < (int)g.ink.stars.size() && l.second < (int)g.ink.stars.size()) line(g.p + rot(frame, g.ink.stars[l.first]) * (r * 1.15f), g.p + rot(frame, g.ink.stars[l.second]) * (r * 1.15f), r * .010f, ICE, .55f * uni);  // anche da fuori si vedono i disegni
     int n = 0; for (const Body& b : g.bodies) if (b.w) { const float a = n * 2.4f - g.spin * 1.4f, q = .45f + .11f * (n % 5); point(g.p + (x * std::cos(a) + y * std::sin(a)) * (r * q), r * .15f, mix({.8f, .6f, .45f}, hue(b.w->g.glow), sat(b.w->life * 2)), uni); n++; }
     bool hot = false; for (const Hand& h : hand) hot |= h.active && ((h.hover == K_GALAXY && !h.held && h.hidx == i) || (h.held && h.kind == K_GALAXY && h.idx == i));
     label(g.name, g.p - V3{0, r + .022f, 0}, .013f, hot ? STAR : ICE, (hot ? 1.f : .75f) * uni); label(n == 1 ? "1 MONDO" : std::to_string(n) + " MONDI", g.p - V3{0, r + .040f, 0}, .0080f, MINT, .75f * uni); if (hot) ring(g.p, norm(head - g.p), r * 1.18f, .0014f, WARM, .8f, 34);

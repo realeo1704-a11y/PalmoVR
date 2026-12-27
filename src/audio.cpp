@@ -16,7 +16,8 @@ constexpr unsigned QN = 128;
 Ev ring[QN];
 std::atomic<unsigned> qw{0}, qr{0};
 
-std::atomic<float> aRain{0}, aRainPan{0}, aMet{0}, aMetPan{0}, aRum{0}, aLife{0}, aVill{0}, aGal{0};
+std::atomic<float> aRain{0}, aRainPan{0}, aMet{0}, aMetPan{0}, aRum{0}, aLife{0}, aVill{0}, aGal{0}, aRus{0}, aRusPan{0};
+std::atomic<float> aShell[10];
 
 struct Voice { int type = -1; float t = 0, freq = 0, amp = 0, l = 0, r = 0, p1 = 0, p2 = 0, lp = 0; };
 constexpr int NVOICE = 28;
@@ -47,7 +48,28 @@ double songT = 0;
 int lastStep = -1;
 float sRain, sRainPan, sMet, sMetPan, sRum, sLife, sVill, rainLp, rainHp, rumLp, metPh, metLp;
 float master = 0;
-float sGal, galPh[3], galLp;
+float sGal, galPh[3], galLp, sRus, sRusPan, rusLp;
+
+// Il suono dentro un mondo: mare che respira nella conchiglia, vento, uccelli, grilli, magma, cristalli, e un accordo tutto suo.
+struct Shell {
+  float v[10] = {0}, b1 = 0, l1 = 0, b2 = 0, l2 = 0, wb = 0, wl = 0, ph[4] = {0}, cr = 0, crA = 0, bird = -1, bf = 0, bs = 0, ba = 0, bp = 0, ice = -1, icf = 0, ip = 0, lava = 0; double t = 0;
+  float run() {
+    const float k = v[0], sea = v[2], wind = v[3], life = v[4], warm = v[5], hot = v[6], cold = v[7], root = v[8]; t += 1.0 / SR; const float T = (float)t, w = noise();
+    auto band = [&](float x, float& b, float& l, float hz, float q) { const float f = 2 * std::sin(PI * hz / SR); l += f * b; const float h = x - l - q * b; b += f * h; return b; };
+    const float swell = .30f + .70f * std::pow(.5f + .5f * std::sin(T * .85f + .6f * std::sin(T * .31f)), 1.6f);
+    float x = (band(w, b1, l1, 330 + 160 * swell, .55f) * .30f + band(w, b2, l2, 900 + 700 * swell, .8f) * .10f * swell) * swell * (.25f + sea * 1.1f);
+    x += band(w, wb, wl, 420 + 260 * std::sin(T * .7f) + 140 * std::sin(T * 1.9f), .10f) * .055f * wind * (.6f + .4f * std::sin(T * .5f));
+    const float second = v[9] < .5f ? 1.5f : v[9] < 1.5f ? 1.3348f : v[9] < 2.5f ? 1.4983f * 1.1225f : 1.2599f;
+    x += (osc(ph[0], root) * .5f + osc(ph[1], root * second) * .32f * (.6f + .4f * std::sin(T * .43f)) + osc(ph[2], root * 2.002f) * .22f * (.5f + .5f * std::sin(T * .29f + 1)) + osc(ph[3], root * 3.001f) * .10f * life) * .105f;
+    if (bird < 0 && life > .12f && (noise() * .5f + .5f) < life * 2.2f / SR) { bird = 0; bf = 2300 + 2300 * (noise() * .5f + .5f); bs = noise() * 1500; ba = .035f + .035f * (noise() * .5f + .5f); bp = 0; }
+    if (bird >= 0) { bird += 1 / SR; const float u = bird / .34f, g = std::sin(PI * std::min(1.f, u)) * (std::sin(bird * 2 * PI * 13) > -.25f ? 1.f : .15f); x += osc(bp, bf + bs * u + 260 * std::sin(bird * 95)) * g * ba; if (u > 1) bird = -1; }
+    crA += ((std::sin(T * 2.6f) > .1f ? 1.f : 0.f) - crA) * .002f; x += osc(cr, 4150) * (std::sin(T * 2 * PI * 21) > 0 ? 1.f : .1f) * crA * .012f * life * (.2f + warm);
+    if (ice < 0 && cold > .1f && (noise() * .5f + .5f) < cold * 1.8f / SR) { ice = 0; icf = 1500 + 2600 * (noise() * .5f + .5f); ip = 0; }
+    if (ice >= 0) { ice += 1 / SR; x += osc(ip, icf) * std::exp(-ice * 5) * std::min(1.f, ice * 300) * .05f * cold; if (ice > 1.2f) ice = -1; }
+    lava += (w - lava) * .012f; if (hot > .01f) x += (lava * 1.6f * (.7f + .3f * std::sin(T * 3.1f)) + (noise() > .9992f ? noise() * .28f : 0.f)) * hot;
+    return x * k;
+  }
+} shell;
 
 void startVoice(int type, float freq, float amp, float pan) {
   int best = 0;
@@ -117,9 +139,8 @@ float voiceSample(Voice& v, float& send) {
       s = (osc(v.p1, v.freq * (1 + .3f * std::exp(-t * 90))) * std::exp(-t * 30) + .4f * osc(v.p2, v.freq * 2.41f) * std::exp(-t * 48)) * std::min(1.f, t * 1500); send = .45f; end(.35f); break; }
     case SFX_HUM: {  // coro lontano
       const float e = std::sin(PI * std::min(1.f, t / 2.6f)), f = v.freq * (1 + .004f * std::sin(t * 31)); s = (osc(v.p1, f) + .5f * osc(v.p2, f * 2.003f)) * e * e * .8f; send = 1.1f; end(2.6f); break; }
-    case SFX_THUNDER: {
-      v.lp += (noise() - v.lp) * (.012f + .30f * std::exp(-t * 16)); const float roll = .6f + .4f * std::sin(t * 9 + v.freq) * std::sin(t * 5.3f);
-      s = (v.lp * 3.2f * roll + .5f * osc(v.p1, v.freq * (1 + .6f * std::exp(-t * 8)))) * std::exp(-t * 1.5f) * std::min(1.f, t * 500); send = .9f; end(3.f); break; }
+    case SFX_HEART: {  // due battiti vicini, dentro la terra
+      const float u = t < .24f ? t : t - .24f, a = t < .24f ? 1.f : .62f; s = osc(v.p1, v.freq * (1 + 1.1f * std::exp(-u * 30))) * std::exp(-u * 13) * std::min(1.f, u * 220) * a * 1.5f; send = .25f; end(.9f); break; }
     default: v.type = -1;
   }
   return s * v.amp;
@@ -157,6 +178,8 @@ void audioLevels(float rain, float rainPan, float meteor, float meteorPan, float
 }
 
 void audioMode(float galaxy) { aGal = galaxy; }
+void audioRustle(float level, float pan) { aRus = level; aRusPan = pan; }
+void audioShell(const ShellSound& s) { const float v[10] = {s.k, s.side, s.sea, s.wind, s.life, s.warm, s.lava, s.ice, s.root, s.mode}; for (int i = 0; i < 10; i++) aShell[i] = v[i]; }
 
 void audioRender(float* out, int frames) {
   unsigned r = qr.load(std::memory_order_relaxed);
@@ -166,14 +189,15 @@ void audioRender(float* out, int frames) {
     qr.store(++r, std::memory_order_release);
   }
   const float k = 1.f / (SR * .12f);
-  const float tR = aRain, tRP = aRainPan, tM = aMet, tMP = aMetPan, tU = aRum, tL = aLife, tV = aVill, tG = aGal;
+  const float tR = aRain, tRP = aRainPan, tM = aMet, tMP = aMetPan, tU = aRum, tL = aLife, tV = aVill, tG = aGal, tS = aRus, tSP = aRusPan;
+  float tSh[10]; for (int i = 0; i < 10; i++) tSh[i] = aShell[i];
 
   for (int n = 0; n < frames; n++) {
     songT += 1.0 / SR;
     smoothTo(master, 1.f, 1.f / (SR * 1.5f));
     smoothTo(sRain, tR, k); smoothTo(sRainPan, tRP, k); smoothTo(sMet, tM, k); smoothTo(sMetPan, tMP, k);
     smoothTo(sRum, tU, k); smoothTo(sLife, tL, k * .1f); smoothTo(sVill, tV, k * .1f);
-    smoothTo(sGal, tG, k * .2f);
+    smoothTo(sGal, tG, k * .2f); smoothTo(sRus, tS, k); smoothTo(sRusPan, tSP, k); for (int i = 0; i < 10; i++) smoothTo(shell.v[i], tSh[i], k * (i < 2 ? 1.f : .5f));
 
     // Carillon: piu' il pianeta e' vivo, piu' la musica si riempie di note.
     const int chord = (int)(songT / 11.0) & 3;
@@ -209,6 +233,8 @@ void audioRender(float* out, int frames) {
     L += padLp[0] * padAmp; R += padLp[1] * padAmp;
     sl += padLp[0] * padAmp * .6f; sr += padLp[1] * padAmp * .6f;
 
+    if (shell.v[0] > .002f) { const float q = 1 - .82f * sat(shell.v[0]); L *= q; R *= q; sl *= q; sr *= q; const float x = shell.run() * 1.25f, e = shell.v[1]; L += x * (.62f - .48f * e); R += x * (.62f + .48f * e); sl += x * .12f; sr += x * .12f; }  // il resto tace, si sente solo lui
+    if (sRus > .002f) { rusLp += (noise() - rusLp) * .45f; const float x = (noise() - rusLp) * (.035f + .025f * noise()) * sRus * (.7f + .3f * std::sin((float)songT * 23)); L += x * (1 - .5f * sRusPan); R += x * (1 + .5f * sRusPan); }
     if (sRain > .001f) {
       float w = noise();
       rainLp += (w - rainLp) * .34f; rainHp += (rainLp - rainHp) * .06f;

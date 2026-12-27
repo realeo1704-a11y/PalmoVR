@@ -315,10 +315,10 @@ void sendHaptics(Game& g) {
 
 // Diario nel log per la messa a punto sul visore: quando le mani si vedono, cosa prendono e cosa mancano.
 void writeDiary(const Game& g, const FrameInput& in, XrDuration period) {
-  static const char* const KIND[] = {"niente", "pianeta", "sole", "luna", "nuvola", "meteora", "superficie", "pizzico di bosco", "mondo della galassia", "mondo nuovo", "tempo", "galassia tra i pugni", "gas", "penna", "galassia", "galassia nuova"};
+  static const char* const KIND[] = {"niente", "pianeta", "sole", "luna", "nuvola", "meteora", "superficie", "pizzico di bosco", "mondo della galassia", "mondo nuovo", "tempo", "galassia tra i pugni", "gas", "penna", "galassia", "galassia nuova", "albero"};
   static_assert(sizeof KIND / sizeof *KIND == KIND_COUNT, "aggiorna i nomi");
   static const char* const LEVEL[] = {"mondo", "galassia", "universo"};
-  static int level = WORLD; static bool menu = false; static float wx[3] = {0, 0, 0};
+  static int level = WORLD; static bool menu = false, pen = false;
   static const char* const SRC[] = {"assente", "controller", "mano nuda"};
   static int src[2] = {0, 0}, kind[2] = {K_NONE, K_NONE};
   static bool held[2] = {false, false}, room = false;
@@ -345,9 +345,14 @@ void writeDiary(const Game& g, const FrameInput& in, XrDuration period) {
     held[s] = h.held;
   }
   if (room != g.wantRoom) { room = g.wantRoom; diary("stanza: %d", room); }
+  if (pen != g.drawing) { pen = g.drawing; diary("disegno: %s, %d stelle, %d tratti", pen ? "inizio" : "fine", (int)g.ink().stars.size(), (int)g.ink().links.size()); }
   if (level != g.level) { level = g.level; diary("livello: %s", LEVEL[level]); }
   if (menu != (g.menuK > .5f)) { menu = !menu; diary("pulsanti nel palmo: %s", menu ? "aperti" : "chiusi"); }
-  if (g.home) { const float now[3] = {g.home->storm, g.home->cyc, g.home->snow}; static const char* const WX[] = {"temporale", "ciclone", "neve"}; for (int i = 0; i < 3; i++) { if (now[i] > .97f && wx[i] < .9f) diary("gesto riconosciuto: %s", WX[i]); wx[i] = now[i]; } }
+  if (g.home) {  // la natura che risponde: cosa riconosce davvero
+    static const char* const WHAT[] = {"mare aperto", "fiume", "impronta", "albero nel palmo", "albero piantato", "vicinissimo", "all'orecchio", "stormo in viaggio"}; static float last[8] = {0};
+    const float now2[8] = {std::max(g.dipK[0], g.dipK[1]) > .5f ? 1.f : 0.f, (float)g.home->rivers.size(), (float)g.home->prints.size(), g.sprout > 0 ? 1.f : 0.f, (float)g.home->plants.size(), g.closeK > .5f ? 1.f : 0.f, g.shellK > .4f ? 1.f : 0.f, g.guests.empty() ? 0.f : 1.f};
+    for (int i = 0; i < 8; i++) { if (now2[i] > last[i]) diary("natura: %s", WHAT[i]); last[i] = now2[i]; }
+  }
   if ((report += in.dt) >= 10) {
     diary("stato: %.0f Hz, vita %.0f%%, alberi %d, villaggi %d, meteore %d, impatti %d, scala %.2f, razzo %d, mani viste %.0f%%/%.0f%%, corpi %d, galassie %d, tempo x%.1f, disegno %d punti %d linee %d mondi", period > 0 ? 1e9 / (double)period : 0., g.lifeAvg * 100, g.trees, (int)g.villages.size(), g.caught, g.impacts, g.scale, g.rocketPhase, seen[0] / report * 100, seen[1] / report * 100, (int)g.bodies().size(), (int)g.gals.size(), g.timeK, (int)g.draw.pts.size(), (int)g.draw.lines.size(), (int)g.draw.minis.size());
     report = seen[0] = seen[1] = 0;
