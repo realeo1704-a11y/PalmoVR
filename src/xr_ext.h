@@ -5,6 +5,14 @@
 
 #define PALMO_EXT_PASSTHROUGH "XR_FB_passthrough"
 #define PALMO_EXT_REFRESH "XR_FB_display_refresh_rate"
+#define PALMO_EXT_HAND_SOURCE "XR_EXT_hand_tracking_data_source"
+
+#ifndef XR_EXT_hand_tracking_data_source
+#define XR_EXT_hand_tracking_data_source 1
+constexpr XrStructureType XR_TYPE_HAND_TRACKING_DATA_SOURCE_INFO_EXT = (XrStructureType)1000428000;
+typedef enum XrHandTrackingDataSourceEXT { XR_HAND_TRACKING_DATA_SOURCE_UNOBSTRUCTED_EXT = 1, XR_HAND_TRACKING_DATA_SOURCE_CONTROLLER_EXT = 2, XR_HAND_TRACKING_DATA_SOURCE_MAX_ENUM_EXT = 0x7FFFFFFF } XrHandTrackingDataSourceEXT;
+typedef struct XrHandTrackingDataSourceInfoEXT { XrStructureType type; const void* next; uint32_t requestedDataSourceCount; XrHandTrackingDataSourceEXT* requestedDataSources; } XrHandTrackingDataSourceInfoEXT;
+#endif
 
 #ifndef XR_FB_passthrough
 #define XR_FB_passthrough 1
@@ -34,6 +42,7 @@ typedef XrResult(XRAPI_PTR* PFN_xrPassthroughLayerResumeFB)(XrPassthroughLayerFB
 #define XR_FB_display_refresh_rate 1
 typedef XrResult(XRAPI_PTR* PFN_xrEnumerateDisplayRefreshRatesFB)(XrSession, uint32_t, uint32_t*, float*);
 typedef XrResult(XRAPI_PTR* PFN_xrRequestDisplayRefreshRateFB)(XrSession, float);
+typedef XrResult(XRAPI_PTR* PFN_xrGetDisplayRefreshRateFB)(XrSession, float*);
 constexpr XrStructureType XR_TYPE_EVENT_DATA_DISPLAY_REFRESH_RATE_CHANGED_FB = (XrStructureType)1000101000;
 typedef struct XrEventDataDisplayRefreshRateChangedFB { XrStructureType type; const void* next; float fromDisplayRefreshRate; float toDisplayRefreshRate; } XrEventDataDisplayRefreshRateChangedFB;
 #endif

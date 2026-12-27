@@ -28,6 +28,7 @@ struct HandInput {
   V3 pos; Q rot;         // posa grip (controller)
   V3 j[J_COUNT];
   float trigger = 0, squeeze = 0;
+  bool sure = true;      // falso: forse e' una mano chiusa attorno a un controller, non un pugno nudo
 };
 
 struct FrameInput {

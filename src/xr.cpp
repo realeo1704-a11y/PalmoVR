@@ -45,7 +45,37 @@ XrPath handPath[2], simplePath = XR_NULL_PATH;
 XrSpace gripSpace[2] = {XR_NULL_HANDLE, XR_NULL_HANDLE};
 bool fullController[2] = {false, false};
 
-bool hasHands = false;
+bool hasHands = false, hasSource = false;
+XrTime rateNext = 0; int rateTry = 0;
+
+// Da dove arriva ogni mano: 0 nessuna, 1 controller, 2 mano nuda. Quando il Quest perde di vista un controller alterna le fonti
+// anche venti volte al secondo: si cambia solo se la novita' dura, e intanto resta l'ultima posa buona.
+void diary(const char* fmt, ...);
+struct Source { int now = 0, was = 0; XrTime since = 0, open = 0; HandInput last; bool sure = true, seen = false; V3 first, palm; };
+Source source[2];
+void steady(Source& s, HandInput& o, XrTime t, const char* side) {
+  // Un controller appoggiato sul tavolo mentre si gioca a mani nude non e' una mano: conta se lo si preme, lo si muove o lo si raggiunge.
+  if (o.active && !o.joints && s.now != 1 && s.was == 2) {
+    if (!s.seen) { s.seen = true; s.first = o.pos; }
+    if (o.trigger < .1f && o.squeeze < .1f && len(o.pos - s.first) < .03f && len(o.pos - s.palm) > .15f) o = HandInput{};
+  } else s.seen = false;
+  const int want = !o.active ? 0 : o.joints ? 2 : 1;
+  if (s.now && want != s.now && t - s.since < 350000000) { o = s.last; return; }
+  if (want != s.now && want) {
+    if (want == 2 && s.was == 1) { s.sure = false; s.open = 0; diary("%s: mano a %.0f cm dall'ultimo posto del controller", side, len(o.j[J_PALM] - s.last.pos) * 100); }
+    if (want == 1) s.sure = true;
+    s.was = want;
+  }
+  s.now = want; s.since = t;
+  if (want == 2) {
+    s.palm = o.j[J_PALM];
+    // Dopo un controller il visore puo' vedere la mano che ancora lo impugna e crederla un pugno nudo: la mano vale quando si apre.
+    if (!s.sure) { const float curl = (len(o.j[J_MIDDLE + 4] - o.j[J_PALM]) + len(o.j[J_RING + 4] - o.j[J_PALM])) * .5f; if (curl < .078f) s.open = 0; else if (!s.open) s.open = t; else if (t - s.open > 150000000) { s.sure = true; diary("%s: mano aperta, vale", side); } }
+    o.sure = s.sure;
+  }
+  if (want) s.last = o;
+}
+
 XrHandTrackerEXT tracker[2] = {XR_NULL_HANDLE, XR_NULL_HANDLE};
 PFN_xrCreateHandTrackerEXT pCreateHandTracker = nullptr;
 PFN_xrDestroyHandTrackerEXT pDestroyHandTracker = nullptr;
@@ -249,6 +279,8 @@ void requestRefreshRate() {
   if (XR_FAILED(en(session, n, &n, r.data()))) return;
   float best = 0;
   for (float x : r) if (x <= 90.5f && x > best) best = x;
+  PFN_xrGetDisplayRefreshRateFB get = nullptr; float hz = 0;
+  if (proc("xrGetDisplayRefreshRateFB", get) && XR_SUCCEEDED(get(session, &hz)) && rateTry) { logf("frequenza attuale: %lld Hz", (long long)(hz + .5f)); if (hz > best - 1) { rateNext = 0; return; } }
   if (best > 0) { ok(rq(session, best), "xrRequestDisplayRefreshRateFB"); logf("frequenza richiesta: %lld Hz", (long long)best); }
 }
 
@@ -296,6 +328,7 @@ void readInput(FrameInput& in, XrTime t) {
       }
     }
     o.active = grip || o.joints;
+    steady(source[h], o, t, h ? "destra" : "sinistra");
   }
 }
 
@@ -355,6 +388,7 @@ void writeDiary(const Game& g, const FrameInput& in, XrDuration period) {
   }
   if ((report += in.dt) >= 10) {
     diary("stato: %.0f Hz, vita %.0f%%, alberi %d, villaggi %d, meteore %d, impatti %d, scala %.2f, razzo %d, mani viste %.0f%%/%.0f%%, corpi %d, galassie %d, tempo x%.1f, disegno %d punti %d linee %d mondi", period > 0 ? 1e9 / (double)period : 0., g.lifeAvg * 100, g.trees, (int)g.villages.size(), g.caught, g.impacts, g.scale, g.rocketPhase, seen[0] / report * 100, seen[1] / report * 100, (int)g.bodies().size(), (int)g.gals.size(), g.timeK, (int)g.draw.pts.size(), (int)g.draw.lines.size(), (int)g.draw.minis.size());
+    if (g.home && g.level == WORLD) { float w = 0; int n = 0, dry = 0; for (const Cell& c : g.cells) if (c.h > 0) { w += c.m; dry += c.m < .10f; n++; } diary("mondo: clima %.2f (%s), sole a %.2f raggi, acqua %.0f%%, terre secche %.0f%%", g.home->temp, Game::climateName(g.home->temp), len(g.sunP), 100 * w / std::max(1, n), 100.f * dry / std::max(1, n)); }
     report = seen[0] = seen[1] = 0;
   }
 }
@@ -398,7 +432,9 @@ bool setup() {
   hasHands = has(XR_EXT_HAND_TRACKING_EXTENSION_NAME);
   hasPass = has(PALMO_EXT_PASSTHROUGH);
   hasRate = has(PALMO_EXT_REFRESH);
+  hasSource = hasHands && has(PALMO_EXT_HAND_SOURCE);
   if (hasHands) use.push_back(XR_EXT_HAND_TRACKING_EXTENSION_NAME);
+  if (hasSource) use.push_back(PALMO_EXT_HAND_SOURCE);
   if (hasPass) use.push_back(PALMO_EXT_PASSTHROUGH);
   if (hasRate) use.push_back(PALMO_EXT_REFRESH);
 
@@ -424,6 +460,7 @@ bool setup() {
   hasHands = hasHands && hp.supportsHandTracking;
   hasPass = hasPass && pp.supportsPassthrough;
   logf("mani: %lld", hasHands);
+  logf("solo mani vere: %lld", hasSource);
   logf("passthrough: %lld", hasPass);
 
   PFN_xrGetOpenGLESGraphicsRequirementsKHR req = nullptr;
@@ -449,6 +486,9 @@ bool setup() {
         XrHandTrackerCreateInfoEXT h{XR_TYPE_HAND_TRACKER_CREATE_INFO_EXT};
         h.hand = i ? XR_HAND_RIGHT_EXT : XR_HAND_LEFT_EXT;
         h.handJointSet = XR_HAND_JOINT_SET_DEFAULT_EXT;
+        XrHandTrackingDataSourceEXT real = XR_HAND_TRACKING_DATA_SOURCE_UNOBSTRUCTED_EXT;  // solo mani vere: non quelle ricostruite dai controller
+        XrHandTrackingDataSourceInfoEXT from{XR_TYPE_HAND_TRACKING_DATA_SOURCE_INFO_EXT, nullptr, 1, &real};
+        if (hasSource) h.next = &from;
         if (!ok(pCreateHandTracker(session, &h, &tracker[i]), "xrCreateHandTrackerEXT")) tracker[i] = XR_NULL_HANDLE;
       }
     } else hasHands = false;
@@ -486,7 +526,7 @@ bool xrPoll(Game& g) {
           ok(xrEndSession(session), "xrEndSession");
           g.save();
         } else if (state == XR_SESSION_STATE_FOCUSED) {
-          if (hasRate) requestRefreshRate();  // chiesta prima del focus, il Quest la ignora e resta a 72 Hz
+          if (hasRate) { rateTry = 0; requestRefreshRate(); rateNext = 1; }  // chiesta prima del focus il Quest la ignora; a volte anche subito dopo: si riprova
           if (!everFocused) recenterIn = 3;  // ora la testa e' davvero dentro il visore
           everFocused = true;
         } else if (state == XR_SESSION_STATE_EXITING || state == XR_SESSION_STATE_LOSS_PENDING) return false;
@@ -544,6 +584,7 @@ void xrFrame(Game& g) {
     in.headRot = normq(quat(views[0].pose.orientation));
     in.canRoom = hasPass;
     if (recenterIn > 0 && --recenterIn == 0) { g.recenter(); if (!introduced) { introduced = true; g.intro(); } }
+    if (focused && rateNext == 1) rateNext = t + 2000000000; else if (focused && rateNext > 1 && t > rateNext && rateTry < 4) { rateTry++; rateNext = t + 4000000000; requestRefreshRate(); }
     readInput(in, t);
     g.update(in);
     if (focused) { sendHaptics(g); writeDiary(g, in, fs.predictedDisplayPeriod); }

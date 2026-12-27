@@ -110,7 +110,7 @@ def test():
     js = os.path.join(out, "test.js")
     run(cc + ["-O2"] + safe + objs + ["-o", js, "-sALLOW_MEMORY_GROWTH=1", "-sENVIRONMENT=node", "-sEXIT_RUNTIME=1", "-sNODERAWFS=1"], env)
     names = sys.argv[2:] or ["mondo", "presa", "partita", "bigbang", "mani", "comfort", "audio", "menu", "crescita", "trapianto", "clima", "palmi", "incrocio", "galassia", "nebulosa", "disegno", "vecchi",
-                             "mare", "fiumi", "carezza", "impronta", "albero", "stormi", "orecchio", "vuota", "caso"]
+                             "dasolo", "mare", "fiumi", "carezza", "impronta", "albero", "stormi", "orecchio", "vuota", "caso"]
 
     def one(n):  # ogni prova nel suo processo e nella sua cartella: indipendenti, quindi in parallelo
         d = os.path.join(out, "run_" + n)

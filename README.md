@@ -36,10 +36,10 @@ Nella **nebulosa** il gas si muove con le mani: stringilo in un pugno e nasce un
 
 ## Installare
 
-Scarica `palmo-0.1.3.apk` dalle [Releases](../../releases), poi con SideQuest oppure:
+Scarica `palmo-0.1.4.apk` dalle [Releases](../../releases), poi con SideQuest oppure:
 
 ```
-adb install -r palmo-0.1.3.apk
+adb install -r palmo-0.1.4.apk
 ```
 
 Nel visore: Libreria → Origini sconosciute → **Palmo**. Serve la modalità sviluppatore.
@@ -88,10 +88,11 @@ Si gioca da seduti o in piedi, senza spostamenti artificiali: non dà nausea. Tu
 | Grafica | vista nel browser (WebGL2) e su Android 14 (emulatore, modalità schermo) | ✅ |
 | Strato OpenXR (due occhi, controller, mani, passthrough, pausa, ricentraggio, uscita) | contro un runtime finto che controlla ogni chiamata | ✅ |
 | Quest 3S: versione 0.1.1 | sul visore, giocata da una persona; 72 Hz senza fotogrammi persi a visore fermo | ✅ |
-| **Quest 3S: versione 0.1.3** | – | ❌ **non ancora verificata sul visore** |
+| Quest 3S: versione 0.1.4, avvio, mondi salvati, fluidità | sul visore: 72 Hz, scheda grafica a 3-7 ms per fotogramma, qualche fotogramma perso solo nei primi secondi | ✅ |
+| **Quest 3S: impronta, albero nel palmo, mondo all'orecchio** | – | ❌ **non ancora verificati sul visore** |
 | Quest 2, 3, Pro | – | ❌ **non ancora** |
 
-Da misurare sul visore: fluidità con molti mondi e dentro la nebulosa, quanto bene le telecamere riconoscono i gesti veri (soprattutto impronta e albero nel palmo), distanza e grandezza dei pulsanti nel palmo. Il gioco scrive un piccolo diario nel log (`adb logcat -s PALMO`): cosa prendono le mani, quali gesti riconosce, quanto c'è da disegnare.
+Da verificare sul visore: quanto bene vengono riconosciuti impronta e albero nel palmo, la fluidità con molti mondi, dentro la nebulosa e con il viso vicinissimo, distanza e grandezza dei pulsanti nel palmo. Il gioco chiede 90 Hz, ma il Quest 3S su cui è stato provato è rimasto a 72. Il gioco scrive un piccolo diario nel log (`adb logcat -s PALMO`): cosa prendono le mani, quali gesti riconosce, quanto c'è da disegnare.
 
 ## Com'è fatto
 

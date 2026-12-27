@@ -40,7 +40,7 @@ static Sc scs[3];
 static int nSc = 0;
 static XrPosef headPose, grip[2];
 static float trig[2], sqz[2];
-static bool roomBtn = false, roomPrev = false, controllers = true;
+static bool roomBtn = false, roomPrev = false, controllers = true, flick = false;  // flick: controller perso di vista per un istante, e mani inventate al suo posto
 static XrSessionState cur = XR_SESSION_STATE_UNKNOWN;
 
 template <class H> static H handle(uint64_t v) { return (H)v; }
@@ -48,12 +48,12 @@ template <class H> static uint64_t id(H h) { return (uint64_t)h; }
 
 extern "C" {
 XrResult xrEnumerateInstanceExtensionProperties(const char*, uint32_t cap, uint32_t* n, XrExtensionProperties* p) {
-  const char* e[] = {"XR_KHR_opengl_es_enable", "XR_EXT_hand_tracking", "XR_FB_passthrough", "XR_FB_display_refresh_rate", "XR_ALTRA_estensione"};
-  *n = 5;
+  const char* e[] = {"XR_KHR_opengl_es_enable", "XR_EXT_hand_tracking", "XR_FB_passthrough", "XR_FB_display_refresh_rate", "XR_EXT_hand_tracking_data_source", "XR_ALTRA_estensione"};
+  *n = 6;
   for (uint32_t i = 0; i < cap; i++) { TYPE(&p[i], XR_TYPE_EXTENSION_PROPERTIES); std::strcpy(p[i].extensionName, e[i]); }
   return XR_SUCCESS;
 }
-XrResult xrCreateInstance(const XrInstanceCreateInfo* i, XrInstance* o) { TYPE(i, XR_TYPE_INSTANCE_CREATE_INFO); REQ(i->enabledExtensionCount == 4, "estensioni abilitate"); *o = handle<XrInstance>(1); return XR_SUCCESS; }
+XrResult xrCreateInstance(const XrInstanceCreateInfo* i, XrInstance* o) { TYPE(i, XR_TYPE_INSTANCE_CREATE_INFO); REQ(i->enabledExtensionCount == 5, "estensioni abilitate"); *o = handle<XrInstance>(1); return XR_SUCCESS; }
 XrResult xrDestroyInstance(XrInstance) { return XR_SUCCESS; }
 XrResult xrGetSystem(XrInstance, const XrSystemGetInfo* i, XrSystemId* o) { TYPE(i, XR_TYPE_SYSTEM_GET_INFO); *o = 7; return XR_SUCCESS; }
 XrResult xrGetSystemProperties(XrInstance, XrSystemId s, XrSystemProperties* p) {
@@ -135,7 +135,7 @@ XrResult xrSyncActions(XrSession, const XrActionsSyncInfo* i) { TYPE(i, XR_TYPE_
 static int side(XrPath p) { return paths[p] == "/user/hand/right"; }
 XrResult xrGetActionStateFloat(XrSession, const XrActionStateGetInfo* i, XrActionStateFloat* s) { TYPE(i, XR_TYPE_ACTION_STATE_GET_INFO); TYPE(s, XR_TYPE_ACTION_STATE_FLOAT); REQ(acts[id(i->action)].type == XR_ACTION_TYPE_FLOAT_INPUT, "azione non float"); s->isActive = controllers; s->currentState = acts[id(i->action)].name == "trigger" ? trig[side(i->subactionPath)] : sqz[side(i->subactionPath)]; return XR_SUCCESS; }
 XrResult xrGetActionStateBoolean(XrSession, const XrActionStateGetInfo* i, XrActionStateBoolean* s) { TYPE(i, XR_TYPE_ACTION_STATE_GET_INFO); TYPE(s, XR_TYPE_ACTION_STATE_BOOLEAN); REQ(acts[id(i->action)].type == XR_ACTION_TYPE_BOOLEAN_INPUT, "azione non bool"); bool r = side(i->subactionPath); s->isActive = controllers; s->currentState = r && roomBtn; s->changedSinceLastSync = r && roomBtn != roomPrev; if (r) roomPrev = roomBtn; return XR_SUCCESS; }
-XrResult xrGetActionStatePose(XrSession, const XrActionStateGetInfo* i, XrActionStatePose* s) { TYPE(i, XR_TYPE_ACTION_STATE_GET_INFO); TYPE(s, XR_TYPE_ACTION_STATE_POSE); s->isActive = controllers; return XR_SUCCESS; }
+XrResult xrGetActionStatePose(XrSession, const XrActionStateGetInfo* i, XrActionStatePose* s) { TYPE(i, XR_TYPE_ACTION_STATE_GET_INFO); TYPE(s, XR_TYPE_ACTION_STATE_POSE); s->isActive = controllers && !flick; return XR_SUCCESS; }
 XrResult xrLocateSpace(XrSpace a, XrSpace b, XrTime, XrSpaceLocation* l) { TYPE(l, XR_TYPE_SPACE_LOCATION); REQ(id(b) == 10 && (id(a) == 20 || id(a) == 21), "locateSpace"); l->locationFlags = 15; l->pose = grip[id(a) - 20]; return XR_SUCCESS; }
 XrResult xrApplyHapticFeedback(XrSession, const XrHapticActionInfo* i, const XrHapticBaseHeader* h) { TYPE(i, XR_TYPE_HAPTIC_ACTION_INFO); TYPE(h, XR_TYPE_HAPTIC_VIBRATION); auto* v = (const XrHapticVibration*)h; REQ(v->amplitude > 0 && v->amplitude <= 1 && v->duration > 0, "vibrazione"); haptic = true; return XR_SUCCESS; }
 
@@ -167,18 +167,18 @@ XrResult xrEndFrame(XrSession, const XrFrameEndInfo* i) {
   GLenum ge = glGetError(); if (ge) fail("errore GL nel frame");
   return XR_SUCCESS;
 }
-static XrResult mCreateHT(XrSession, const XrHandTrackerCreateInfoEXT* i, XrHandTrackerEXT* o) { TYPE(i, XR_TYPE_HAND_TRACKER_CREATE_INFO_EXT); *o = handle<XrHandTrackerEXT>(30 + (i->hand == XR_HAND_RIGHT_EXT)); return XR_SUCCESS; }
+static XrResult mCreateHT(XrSession, const XrHandTrackerCreateInfoEXT* i, XrHandTrackerEXT* o) { TYPE(i, XR_TYPE_HAND_TRACKER_CREATE_INFO_EXT); const auto* from = (const XrHandTrackingDataSourceInfoEXT*)i->next; REQ(from && from->type == XR_TYPE_HAND_TRACKING_DATA_SOURCE_INFO_EXT && from->requestedDataSourceCount == 1 && from->requestedDataSources[0] == XR_HAND_TRACKING_DATA_SOURCE_UNOBSTRUCTED_EXT, "solo mani vere"); *o = handle<XrHandTrackerEXT>(30 + (i->hand == XR_HAND_RIGHT_EXT)); return XR_SUCCESS; }
 static XrResult mDestroyHT(XrHandTrackerEXT) { return XR_SUCCESS; }
 static XrResult mJoints(XrHandTrackerEXT t, const XrHandJointsLocateInfoEXT* i, XrHandJointLocationsEXT* l) {
   TYPE(i, XR_TYPE_HAND_JOINTS_LOCATE_INFO_EXT); TYPE(l, XR_TYPE_HAND_JOINT_LOCATIONS_EXT); REQ(l->jointCount == 26 && l->jointLocations, "articolazioni");
-  l->isActive = !controllers; if (controllers) return XR_SUCCESS;
+  l->isActive = !controllers || flick; if (controllers && !flick) return XR_SUCCESS;
   handsUsed = true;
   int s = (int)id(t) - 30; float m = s ? 1.f : -1.f;
   for (int j = 0; j < 26; j++) {  // mano piatta, palmo in giu'
     V3 p{m * .16f, -.16f, -.34f};
     if (j == 1) p.z += .07f;
     if (j >= 2 && j < 6) p += V3{-m * (.030f + .012f * (j - 2)), 0, -.022f * (j - 2)};
-    if (j >= 6) { int f = (j - 6) / 5, k = (j - 6) % 5; p += V3{-m * (.030f - .020f * f), .004f * k, -.010f - .026f * k}; }
+    if (j >= 6 && flick) { p += V3{-m * .02f, -.03f, -.02f}; } else if (j >= 6) { int f = (j - 6) / 5, k = (j - 6) % 5; p += V3{-m * (.030f - .020f * f), .004f * k, -.010f - .026f * k}; }
     l->jointLocations[j].locationFlags = 15; l->jointLocations[j].pose.position = {p.x, p.y, p.z}; l->jointLocations[j].pose.orientation = {0, 0, 0, 1}; l->jointLocations[j].radius = .008f;
   }
   return XR_SUCCESS;
@@ -193,10 +193,12 @@ static XrResult mLR(XrPassthroughLayerFB) { layerOn = true; return XR_SUCCESS; }
 static XrResult mLP(XrPassthroughLayerFB) { layerOn = false; return XR_SUCCESS; }
 static float asked = 0;
 static XrResult mER(XrSession, uint32_t cap, uint32_t* n, float* r) { const float v[4] = {72, 80, 90, 120}; *n = 4; for (uint32_t i = 0; i < cap; i++) r[i] = v[i]; return XR_SUCCESS; }
-// Come il Quest vero: prima del focus la richiesta e' accettata ma non ha effetto.
-static XrResult mRR(XrSession, float r) { if (cur == XR_SESSION_STATE_FOCUSED) { asked = r; extraEvents.push_back(3); } return XR_SUCCESS; }
+static XrResult mGR(XrSession, float* r) { *r = asked > 0 ? asked : 72; return XR_SUCCESS; }
+// Come il Quest vero: prima del focus, e nell'istante in cui arriva, la richiesta e' accettata ma non ha effetto.
+static int rateAsks = 0;
+static XrResult mRR(XrSession, float r) { if (cur == XR_SESSION_STATE_FOCUSED && ++rateAsks > 1) { asked = r; extraEvents.push_back(3); } return XR_SUCCESS; }
 XrResult xrGetInstanceProcAddr(XrInstance, const char* n, PFN_xrVoidFunction* f) {
-  struct { const char* n; PFN_xrVoidFunction f; } t[] = {{"xrGetOpenGLESGraphicsRequirementsKHR", (PFN_xrVoidFunction)mReq}, {"xrCreateHandTrackerEXT", (PFN_xrVoidFunction)mCreateHT}, {"xrDestroyHandTrackerEXT", (PFN_xrVoidFunction)mDestroyHT}, {"xrLocateHandJointsEXT", (PFN_xrVoidFunction)mJoints},
+  struct { const char* n; PFN_xrVoidFunction f; } t[] = {{"xrGetOpenGLESGraphicsRequirementsKHR", (PFN_xrVoidFunction)mReq}, {"xrGetDisplayRefreshRateFB", (PFN_xrVoidFunction)mGR}, {"xrCreateHandTrackerEXT", (PFN_xrVoidFunction)mCreateHT}, {"xrDestroyHandTrackerEXT", (PFN_xrVoidFunction)mDestroyHT}, {"xrLocateHandJointsEXT", (PFN_xrVoidFunction)mJoints},
     {"xrCreatePassthroughFB", (PFN_xrVoidFunction)mCP}, {"xrDestroyPassthroughFB", (PFN_xrVoidFunction)mDP}, {"xrPassthroughStartFB", (PFN_xrVoidFunction)mStart}, {"xrPassthroughPauseFB", (PFN_xrVoidFunction)mPause}, {"xrCreatePassthroughLayerFB", (PFN_xrVoidFunction)mCL},
     {"xrDestroyPassthroughLayerFB", (PFN_xrVoidFunction)mDL}, {"xrPassthroughLayerResumeFB", (PFN_xrVoidFunction)mLR}, {"xrPassthroughLayerPauseFB", (PFN_xrVoidFunction)mLP}, {"xrEnumerateDisplayRefreshRatesFB", (PFN_xrVoidFunction)mER}, {"xrRequestDisplayRefreshRateFB", (PFN_xrVoidFunction)mRR}};
   for (auto& e : t) if (!std::strcmp(e.n, n)) { *f = e.f; return XR_SUCCESS; }
@@ -226,6 +228,8 @@ static bool step() {
   else setGrip(1, hp + V3{.30f, -.30f, -.20f}, 0);
   // Preme il pulsante "id" del palmo con la punta dell'indice destro.
   auto touch = [&](int id, int from) { if (f < from || f >= from + 24) return; for (const Btn& b : game.btns) if (b.id == id) { const float back = .08f * std::fabs(1 - (f - from) / 12.f); const V3 want = b.p + norm(hp - b.p) * back; static V3 tip; if (f == from) tip = {}; Q q = axisAngle({1, 0, 0}, 1.1f); const V3 cur = game.hand[1].j[J_INDEX + 4]; tip = f == from ? game.hand[1].p : V3{grip[1].position.x, grip[1].position.y, grip[1].position.z}; (void)tip; const V3 off = cur - lastGrip; const V3 p = want - off; grip[1].position = {p.x, p.y, p.z}; grip[1].orientation = {q.x, q.y, q.z, q.w}; trig[1] = sqz[1] = 0; } };
+  flick = (f >= 282 && f < 330 && f % 5 < 2) || (f >= 400 && f < 480); if (f > 400 && f < 484 && (game.hand[0].held || game.hand[1].held || game.timeK != 1)) fail("una mano chiusa sul controller non e' un pugno");
+  if (f > 284 && f < 334 && (game.hand[1].joints || game.hand[1].kind != K_CLOUD)) fail("un controller perso per un istante non deve far cadere la nuvola");
   if (f == 245 && !(game.wantRoom && passStarted && sawPassLayer && sawBlend)) fail("si doveva cominciare nella stanza vera");
   if (f == 330 && std::fabs(game.R() - .15f) > .004f) fail("il mondo doveva essere entrato dal portale");
   if (f == 330 && !(game.hand[1].kind == K_CLOUD && game.watered > .002f)) fail("il controller doveva tenere la nuvola e far piovere");

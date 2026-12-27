@@ -215,6 +215,7 @@ void Game::simulate(float dt) {
     c.m += (nm - c.m) * .05f * dt;
     c.m -= dt * (.004f + .010f * std::min(light, 1.5f)) * (1 - .78f * c.life);
     if (coast && c.m < .20f) c.m += .01f * dt;
+    if (c.life > .35f && c.m < .44f && c.scorch < .3f) c.m += (.44f - c.m) * dt * .06f;  // un bosco adulto trattiene la sua acqua: un mondo vivo non muore da solo
     if (light > 2.4f) { c.scorch += (light - 2.4f) * .22f * dt; c.m -= .20f * dt; }
     c.scorch = clampf(c.scorch - dt * .016f, 0, 1);
     if (c.h < .25f && tide > .002f) { const float q = dot(c.n, tn); if (c.h < tide * (1.5f * q * q - .5f) * (1 - smooth(.05f, .25f, c.h))) c.m = std::max(c.m, .55f); }  // la marea bagna la riva
@@ -294,6 +295,7 @@ void Game::updateHands(float dt) {
         h.grab = std::max(pinch, fist);
         // Pugno: anche l'indice e' chiuso sul palmo. Nel pizzico l'indice resta fuori, comunque stiano le altre dita.
         h.fist = fist > .62f && len(h.j[J_INDEX + 4] - h.j[J_PALM]) < .072f;
+        if (!i.sure) { h.fist = false; h.grab = h.held ? 1.f : 0.f; }  // non prende niente di nuovo, e cio' che teneva resta
         if (!h.held) h.whole = h.fist;
         h.p = tip;
         // Orientamento ricavato da tre punti stabili del palmo.

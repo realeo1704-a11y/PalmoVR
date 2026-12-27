@@ -464,6 +464,12 @@ static V3 out(const Game& g, int cell) { return rot(g.pq, g.cells[cell].n); }
 template <class F> static int pick(const Game& g, F f) { int b = -1; float bs = -9; for (int i = 0; i < NV; i++) { const float s = dot(out(g, i), g.toHead); if (f(g.cells[i]) && s > bs) { bs = s; b = i; } } return b; }
 static int count(const Game& g, int mesh) { return (int)g.draw.world[mesh].size(); }
 
+// Un mondo gia' vivo, lasciato in pace, resta vivo: nessuno deve tornare e trovarlo spento.
+static void testAlone() {
+  Player p; Game& g = *p.g; green(p, 45); auto wait = [&](int s) { for (int i = 0; i < 72 * s; i++) { for (Meteor& k : g.meteor) k.state = 0; p.step(); } }; wait(120); const float a = g.lifeAvg; const int t = g.trees; wait(60 * 13); int dry = 0, n = 0; for (const Cell& c : g.cells) if (c.h > 0 && c.life > .35f) { n++; dry += c.m < .15f; }
+  std::printf("  da solo: vita %.3f, dopo 13 minuti %.3f; alberi %d -> %d; bosco secco %d su %d\n", a, g.lifeAvg, t, g.trees, dry, n); CHECK(g.lifeAvg > a - .01f && g.trees > t * .97f, "un mondo vivo resta vivo"); CHECK(dry < n / 50, "il bosco non si secca");
+}
+
 static void testSea() {
   const char* path = "palmo_mare.sav"; std::remove(path); float reef = 0; int at = 0; uint32_t home = 0;
   { Player p(path); Game& g = *p.g; green(p); at = pick(g, [](const Cell& c) { return c.h < -.18f && c.h > -.45f; }); const float before = g.cells[at].life;
@@ -592,7 +598,7 @@ static void testChaos() {
 int main(int argc, char** argv) {
   struct { const char* n; void (*f)(); } T[] = {{"mondo", testWorld}, {"presa", testGrab}, {"partita", testPlaythrough}, {"bigbang", testBigBangAndSave}, {"mani", testHandTracking}, {"comfort", testComfort}, {"audio", testAudio},
     {"menu", testMenu}, {"crescita", testGrow}, {"trapianto", testTransplant}, {"clima", testClimate}, {"palmi", testPalms}, {"incrocio", testCross}, {"galassia", testGalaxyLife}, {"nebulosa", testNebula}, {"disegno", testDrawingAndUniverse}, {"vecchi", testOldSaves},
-    {"mare", testSea}, {"fiumi", testRivers}, {"carezza", testCaress}, {"impronta", testPrint}, {"albero", testSapling}, {"stormi", testFlocks}, {"orecchio", testShell}, {"vuota", testEmptyGalaxy}, {"caso", testChaos}};
+    {"dasolo", testAlone}, {"mare", testSea}, {"fiumi", testRivers}, {"carezza", testCaress}, {"impronta", testPrint}, {"albero", testSapling}, {"stormi", testFlocks}, {"orecchio", testShell}, {"vuota", testEmptyGalaxy}, {"caso", testChaos}};
   if (argc > 2) { chaosFrom = (uint32_t)std::atoi(argv[2]); chaosN = 4; }  // test_game caso 100: altri giocatori
   for (auto& t : T) {
     if (argc > 1 && std::strcmp(argv[1], t.n)) continue;
