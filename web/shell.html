@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>PALMO</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #05040c; overflow: hidden; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
+  canvas:active { cursor: grabbing; }
+</style>
+</head>
+<body>
+<canvas id="canvas" tabindex="0" aria-label="PALMO"></canvas>
+<script>
+  const canvas = document.getElementById('canvas');
+  let ready = false, ac = null;
+  const fit = () => { const d = Math.min(devicePixelRatio || 1, 2); canvas.width = Math.max(1, Math.round(canvas.clientWidth * d)); canvas.height = Math.max(1, Math.round(canvas.clientHeight * d)); };
+  fit(); addEventListener('resize', () => { if (!window.PALMO_MANUAL) fit(); });
+  function sound() {
+    if (ac || !ready) return;
+    ac = new (window.AudioContext || window.webkitAudioContext)();
+    Module._web_audio_init(ac.sampleRate);
+    const N = 2048, node = ac.createScriptProcessor(N, 0, 2), buf = Module._malloc(N * 8);
+    node.onaudioprocess = e => {
+      Module._web_audio(buf, N);
+      const h = Module.HEAPF32.subarray(buf >> 2, (buf >> 2) + N * 2), l = e.outputBuffer.getChannelData(0), r = e.outputBuffer.getChannelData(1);
+      for (let i = 0; i < N; i++) { l[i] = h[i * 2]; r[i] = h[i * 2 + 1]; }
+    };
+    node.connect(ac.destination);
+  }
+  const send = (e, down) => { if (!ready) return; const k = canvas.width / canvas.clientWidth; Module._web_pointer(e.offsetX * k, e.offsetY * k, down); };
+  canvas.addEventListener('pointerdown', e => { sound(); canvas.setPointerCapture(e.pointerId); send(e, 0); requestAnimationFrame(() => send(e, 1)); });
+  canvas.addEventListener('pointermove', e => send(e, e.buttons ? 1 : 0));
+  canvas.addEventListener('pointerup', e => send(e, 0));
+  canvas.addEventListener('pointercancel', e => send(e, 0));
+  canvas.addEventListener('wheel', e => { e.preventDefault(); if (ready) Module._web_wheel(-Math.sign(e.deltaY)); }, { passive: false });
+  var Module = { canvas, print: t => console.log(t), printErr: t => console.warn(t), onRuntimeInitialized() { ready = true; } };
+</script>
+{{{ SCRIPT }}}
+</body>
+</html>
