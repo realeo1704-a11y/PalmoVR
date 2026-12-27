@@ -22,7 +22,7 @@ XrSystemId systemId = XR_NULL_SYSTEM_ID;
 XrSession session = XR_NULL_HANDLE;
 XrSpace local = XR_NULL_HANDLE, viewSpace = XR_NULL_HANDLE;
 XrSessionState state = XR_SESSION_STATE_UNKNOWN;
-bool running = false, everFocused = false;
+bool running = false, everFocused = false, introduced = false;
 int recenterIn = 0;
 XrTime lastTime = 0;
 
@@ -40,7 +40,7 @@ PFN_RbMs rbStorageMs = nullptr;
 PFN_FbTexMs fbTexMs = nullptr;
 
 XrActionSet actionSet = XR_NULL_HANDLE;
-XrAction aGrip, aTrigger, aSqueeze, aRoom, aHaptic;
+XrAction aGrip, aTrigger, aSqueeze, aMenu, aHaptic;
 XrPath handPath[2], simplePath = XR_NULL_PATH;
 XrSpace gripSpace[2] = {XR_NULL_HANDLE, XR_NULL_HANDLE};
 bool fullController[2] = {false, false};
@@ -67,7 +67,7 @@ void logf(const char* fmt, long long v = 0) {
   if (plat.log) plat.log(b);
 }
 void diary(const char* fmt, ...) {
-  char b[256];
+  char b[512];
   va_list a;
   va_start(a, fmt);
   std::vsnprintf(b, sizeof b, fmt, a);
@@ -109,8 +109,8 @@ bool createActions() {
     i.subactionPaths = handPath;
     return ok(xrCreateAction(actionSet, &i, &a), n);
   };
-  if (!mk(aGrip, XR_ACTION_TYPE_POSE_INPUT, "grip", "Mano") || !mk(aTrigger, XR_ACTION_TYPE_FLOAT_INPUT, "trigger", "Afferra (grilletto)") ||
-      !mk(aSqueeze, XR_ACTION_TYPE_FLOAT_INPUT, "squeeze", "Afferra (impugnatura)") || !mk(aRoom, XR_ACTION_TYPE_BOOLEAN_INPUT, "room", "Stanza o cosmo") ||
+  if (!mk(aGrip, XR_ACTION_TYPE_POSE_INPUT, "grip", "Mano") || !mk(aTrigger, XR_ACTION_TYPE_FLOAT_INPUT, "trigger", "Dita (grilletto)") ||
+      !mk(aSqueeze, XR_ACTION_TYPE_FLOAT_INPUT, "squeeze", "Mano intera (impugnatura)") || !mk(aMenu, XR_ACTION_TYPE_BOOLEAN_INPUT, "menu", "Pulsanti nel palmo") ||
       !mk(aHaptic, XR_ACTION_TYPE_VIBRATION_OUTPUT, "haptic", "Vibrazione"))
     return false;
 
@@ -125,12 +125,13 @@ bool createActions() {
                        {{aGrip, path("/user/hand/left/input/grip/pose")}, {aGrip, path("/user/hand/right/input/grip/pose")},
                         {aTrigger, path("/user/hand/left/input/trigger/value")}, {aTrigger, path("/user/hand/right/input/trigger/value")},
                         {aSqueeze, path("/user/hand/left/input/squeeze/value")}, {aSqueeze, path("/user/hand/right/input/squeeze/value")},
-                        {aRoom, path("/user/hand/left/input/y/click")}, {aRoom, path("/user/hand/right/input/b/click")},
+                        {aMenu, path("/user/hand/left/input/y/click")}, {aMenu, path("/user/hand/right/input/b/click")},
+                        {aMenu, path("/user/hand/left/input/x/click")}, {aMenu, path("/user/hand/right/input/a/click")},
                         {aHaptic, path("/user/hand/left/output/haptic")}, {aHaptic, path("/user/hand/right/output/haptic")}});
   bool simple = suggest("/interaction_profiles/khr/simple_controller",
                         {{aGrip, path("/user/hand/left/input/grip/pose")}, {aGrip, path("/user/hand/right/input/grip/pose")},
                          {aTrigger, path("/user/hand/left/input/select/click")}, {aTrigger, path("/user/hand/right/input/select/click")},
-                         {aRoom, path("/user/hand/left/input/menu/click")}, {aRoom, path("/user/hand/right/input/menu/click")},
+                         {aMenu, path("/user/hand/left/input/menu/click")}, {aMenu, path("/user/hand/right/input/menu/click")},
                          {aHaptic, path("/user/hand/left/output/haptic")}, {aHaptic, path("/user/hand/right/output/haptic")}});
   simplePath = path("/interaction_profiles/khr/simple_controller");
   if (!touch && !simple) return false;
@@ -265,9 +266,9 @@ void readInput(FrameInput& in, XrTime t) {
     auto fl = [&](XrAction a) { gi.action = a; XrActionStateFloat s{XR_TYPE_ACTION_STATE_FLOAT}; return XR_SUCCEEDED(xrGetActionStateFloat(session, &gi, &s)) && s.isActive ? s.currentState : 0.f; };
     o.trigger = fl(aTrigger);
     o.squeeze = fl(aSqueeze);
-    gi.action = aRoom;
+    gi.action = aMenu;
     XrActionStateBoolean b{XR_TYPE_ACTION_STATE_BOOLEAN};
-    if (XR_SUCCEEDED(xrGetActionStateBoolean(session, &gi, &b)) && b.isActive && b.changedSinceLastSync && b.currentState) in.toggleRoom = true;
+    if (XR_SUCCEEDED(xrGetActionStateBoolean(session, &gi, &b)) && b.isActive && b.changedSinceLastSync && b.currentState) in.menu = true;
     gi.action = aGrip;
     XrActionStatePose ps{XR_TYPE_ACTION_STATE_POSE};
     bool grip = false;
@@ -314,7 +315,10 @@ void sendHaptics(Game& g) {
 
 // Diario nel log per la messa a punto sul visore: quando le mani si vedono, cosa prendono e cosa mancano.
 void writeDiary(const Game& g, const FrameInput& in, XrDuration period) {
-  static const char* const KIND[] = {"niente", "pianeta", "sole", "luna", "nuvola", "meteora", "anello"};
+  static const char* const KIND[] = {"niente", "pianeta", "sole", "luna", "nuvola", "meteora", "superficie", "pizzico di bosco", "mondo della galassia", "mondo nuovo", "tempo", "galassia tra i pugni", "gas", "penna", "galassia", "galassia nuova"};
+  static_assert(sizeof KIND / sizeof *KIND == KIND_COUNT, "aggiorna i nomi");
+  static const char* const LEVEL[] = {"mondo", "galassia", "universo"};
+  static int level = WORLD; static bool menu = false; static float wx[3] = {0, 0, 0};
   static const char* const SRC[] = {"assente", "controller", "mano nuda"};
   static int src[2] = {0, 0}, kind[2] = {K_NONE, K_NONE};
   static bool held[2] = {false, false}, room = false;
@@ -333,7 +337,7 @@ void writeDiary(const Game& g, const FrameInput& in, XrDuration period) {
       to(K_SUN, g.toWorld(g.sunP), g.R() * .26f);
       to(K_MOON, g.toWorld(g.moonP), g.R() * .20f);
       for (const Cloud& c : g.cloud) to(K_CLOUD, g.toWorld(c.p), g.R() * .42f);
-      to(K_RING, g.ringWorld(), g.R() * .24f);
+      if (g.level == GALAXY) for (const Body& b : g.bodies()) to(K_BODY, b.p, b.r);
       if (h.kind != K_NONE) diary("%s prende: %s, a %.0f cm dagli occhi", side, KIND[h.kind], len(h.p - in.headPos) * 100);
       else if (room == g.wantRoom) diary("%s a vuoto: %s a %.1f cm dalla mano, a %.0f cm dagli occhi", side, KIND[near], best * 100, len(h.p - in.headPos) * 100);
       since[s] = clock; kind[s] = h.kind;
@@ -341,8 +345,11 @@ void writeDiary(const Game& g, const FrameInput& in, XrDuration period) {
     held[s] = h.held;
   }
   if (room != g.wantRoom) { room = g.wantRoom; diary("stanza: %d", room); }
+  if (level != g.level) { level = g.level; diary("livello: %s", LEVEL[level]); }
+  if (menu != (g.menuK > .5f)) { menu = !menu; diary("pulsanti nel palmo: %s", menu ? "aperti" : "chiusi"); }
+  if (g.home) { const float now[3] = {g.home->storm, g.home->cyc, g.home->snow}; static const char* const WX[] = {"temporale", "ciclone", "neve"}; for (int i = 0; i < 3; i++) { if (now[i] > .97f && wx[i] < .9f) diary("gesto riconosciuto: %s", WX[i]); wx[i] = now[i]; } }
   if ((report += in.dt) >= 10) {
-    diary("stato: %.0f Hz, vita %.0f%%, alberi %d, villaggi %d, meteore %d, impatti %d, scala %.2f, razzo %d, mani viste %.0f%%/%.0f%%", period > 0 ? 1e9 / (double)period : 0., g.lifeAvg * 100, g.trees, (int)g.villages.size(), g.caught, g.impacts, g.scale, g.rocketPhase, seen[0] / report * 100, seen[1] / report * 100);
+    diary("stato: %.0f Hz, vita %.0f%%, alberi %d, villaggi %d, meteore %d, impatti %d, scala %.2f, razzo %d, mani viste %.0f%%/%.0f%%, corpi %d, galassie %d, tempo x%.1f, disegno %d punti %d linee %d mondi", period > 0 ? 1e9 / (double)period : 0., g.lifeAvg * 100, g.trees, (int)g.villages.size(), g.caught, g.impacts, g.scale, g.rocketPhase, seen[0] / report * 100, seen[1] / report * 100, (int)g.bodies().size(), (int)g.gals.size(), g.timeK, (int)g.draw.pts.size(), (int)g.draw.lines.size(), (int)g.draw.minis.size());
     report = seen[0] = seen[1] = 0;
   }
 }
@@ -531,7 +538,7 @@ void xrFrame(Game& g) {
     in.headPos = mix(v3(views[0].pose.position), v3(views[1].pose.position), .5f);
     in.headRot = normq(quat(views[0].pose.orientation));
     in.canRoom = hasPass;
-    if (recenterIn > 0 && --recenterIn == 0) g.recenter();
+    if (recenterIn > 0 && --recenterIn == 0) { g.recenter(); if (!introduced) { introduced = true; g.intro(); } }
     readInput(in, t);
     g.update(in);
     if (focused) { sendHaptics(g); writeDiary(g, in, fs.predictedDisplayPeriod); }

@@ -22,7 +22,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 B = os.path.join(ROOT, "build")
-GAME = ["audio", "game", "ico", "render"]
+SIM = ["audio", "galaxy", "game", "gestures", "hands", "ico", "save", "sky", "worlds"]  # senza grafica: e' quello che provano i test
+GAME = SIM + ["meshes", "render"]
 CXX = ["-std=c++17", "-O2", "-Wall", "-Wextra", "-Wno-unused-parameter", "-Wno-missing-field-initializers"]
 NT = os.name == "nt"
 
@@ -101,10 +102,10 @@ def xrtest():
 def test():
     cc, env, node = emscripten()
     out = os.path.join(B, "test")
-    objs = compile_all(cc, CXX, src("audio", "game", "ico") + [os.path.join(ROOT, "tests", "test_game.cpp")], os.path.join(out, "obj"), env)
+    objs = compile_all(cc, CXX, src(*SIM) + [os.path.join(ROOT, "tests", "test_game.cpp")], os.path.join(out, "obj"), env)
     js = os.path.join(out, "test.js")
     run(cc + ["-O2"] + objs + ["-o", js, "-sALLOW_MEMORY_GROWTH=1", "-sENVIRONMENT=node", "-sEXIT_RUNTIME=1", "-sNODERAWFS=1"], env)
-    names = sys.argv[2:] or ["mondo", "presa", "partita", "bigbang", "mani", "comfort", "audio"]
+    names = sys.argv[2:] or ["mondo", "presa", "partita", "bigbang", "mani", "comfort", "audio", "menu", "crescita", "trapianto", "clima", "meteo", "incrocio", "galassia", "nebulosa", "disegno", "vecchi"]
 
     def one(n):  # ogni prova nel suo processo e nella sua cartella: indipendenti, quindi in parallelo
         d = os.path.join(out, "run_" + n)
@@ -150,6 +151,8 @@ def apk(emu=False):
         cc = [clang, "--target=" + target]
         fl = CXX + ["-fPIC", "-fvisibility=hidden", "-ffunction-sections", "-fdata-sections", "-DNDEBUG", "-I" + glue,
                     "-I" + os.path.join(ROOT, "third_party", "openxr", "include")]
+        if abi != "arm64-v8a":
+            fl.append("-DPALMO_PROVA")  # mai nella versione per il visore
         srcs = src(*GAME, "flat", "xr", "main_android") + [os.path.join(glue, "android_native_app_glue.c")]
         objs = compile_all(cc, fl, srcs, os.path.join(out, "obj-" + abi))
         loader = os.path.join(ROOT, "third_party", "openxr", "lib", abi)

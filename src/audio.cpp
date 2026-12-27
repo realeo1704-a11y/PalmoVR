@@ -16,7 +16,7 @@ constexpr unsigned QN = 128;
 Ev ring[QN];
 std::atomic<unsigned> qw{0}, qr{0};
 
-std::atomic<float> aRain{0}, aRainPan{0}, aMet{0}, aMetPan{0}, aRum{0}, aLife{0}, aVill{0};
+std::atomic<float> aRain{0}, aRainPan{0}, aMet{0}, aMetPan{0}, aRum{0}, aLife{0}, aVill{0}, aGal{0};
 
 struct Voice { int type = -1; float t = 0, freq = 0, amp = 0, l = 0, r = 0, p1 = 0, p2 = 0, lp = 0; };
 constexpr int NVOICE = 28;
@@ -47,6 +47,7 @@ double songT = 0;
 int lastStep = -1;
 float sRain, sRainPan, sMet, sMetPan, sRum, sLife, sVill, rainLp, rainHp, rumLp, metPh, metLp;
 float master = 0;
+float sGal, galPh[3], galLp;
 
 void startVoice(int type, float freq, float amp, float pan) {
   int best = 0;
@@ -108,6 +109,17 @@ float voiceSample(Voice& v, float& send) {
       v.lp += (noise() - v.lp) * (.02f + .3f * std::exp(-t * 1.5f));
       s = osc(v.p1, 34 + 60 * std::exp(-t * 1.2f)) * std::exp(-t * .8f) * 1.4f + v.lp * 1.6f * std::exp(-t * 1.1f);
       s *= std::min(1.f, t * 60); send = 1.f; end(5.5f); break; }
+    case SFX_BLUB: {
+      const float u = t / .16f; s = osc(v.p1, v.freq * (1 + 1.6f * u * u)) * std::sin(PI * std::min(1.f, u)) * .9f; send = .45f; end(.16f); break; }
+    case SFX_MARIMBA: {  // legno caldo: fondamentale e quarta armonica
+      s = (osc(v.p1, v.freq) * std::exp(-t * 7) + .35f * osc(v.p2, v.freq * 3.98f) * std::exp(-t * 22)) * std::min(1.f, t * 900); send = .6f; end(1.f); break; }
+    case SFX_WOOD: {
+      s = (osc(v.p1, v.freq * (1 + .3f * std::exp(-t * 90))) * std::exp(-t * 30) + .4f * osc(v.p2, v.freq * 2.41f) * std::exp(-t * 48)) * std::min(1.f, t * 1500); send = .45f; end(.35f); break; }
+    case SFX_HUM: {  // coro lontano
+      const float e = std::sin(PI * std::min(1.f, t / 2.6f)), f = v.freq * (1 + .004f * std::sin(t * 31)); s = (osc(v.p1, f) + .5f * osc(v.p2, f * 2.003f)) * e * e * .8f; send = 1.1f; end(2.6f); break; }
+    case SFX_THUNDER: {
+      v.lp += (noise() - v.lp) * (.012f + .30f * std::exp(-t * 16)); const float roll = .6f + .4f * std::sin(t * 9 + v.freq) * std::sin(t * 5.3f);
+      s = (v.lp * 3.2f * roll + .5f * osc(v.p1, v.freq * (1 + .6f * std::exp(-t * 8)))) * std::exp(-t * 1.5f) * std::min(1.f, t * 500); send = .9f; end(3.f); break; }
     default: v.type = -1;
   }
   return s * v.amp;
@@ -144,6 +156,8 @@ void audioLevels(float rain, float rainPan, float meteor, float meteorPan, float
   aRain = rain; aRainPan = rainPan; aMet = meteor; aMetPan = meteorPan; aRum = rumble; aLife = life; aVill = villages;
 }
 
+void audioMode(float galaxy) { aGal = galaxy; }
+
 void audioRender(float* out, int frames) {
   unsigned r = qr.load(std::memory_order_relaxed);
   while (r != qw.load(std::memory_order_acquire)) {
@@ -152,20 +166,21 @@ void audioRender(float* out, int frames) {
     qr.store(++r, std::memory_order_release);
   }
   const float k = 1.f / (SR * .12f);
-  const float tR = aRain, tRP = aRainPan, tM = aMet, tMP = aMetPan, tU = aRum, tL = aLife, tV = aVill;
+  const float tR = aRain, tRP = aRainPan, tM = aMet, tMP = aMetPan, tU = aRum, tL = aLife, tV = aVill, tG = aGal;
 
   for (int n = 0; n < frames; n++) {
     songT += 1.0 / SR;
     smoothTo(master, 1.f, 1.f / (SR * 1.5f));
     smoothTo(sRain, tR, k); smoothTo(sRainPan, tRP, k); smoothTo(sMet, tM, k); smoothTo(sMetPan, tMP, k);
     smoothTo(sRum, tU, k); smoothTo(sLife, tL, k * .1f); smoothTo(sVill, tV, k * .1f);
+    smoothTo(sGal, tG, k * .2f);
 
     // Carillon: piu' il pianeta e' vivo, piu' la musica si riempie di note.
     const int chord = (int)(songT / 11.0) & 3;
     const int step = (int)(songT / .34375);
     if (step != lastStep) {
       lastStep = step;
-      float dens = .06f + sLife * .62f;
+      float dens = (.06f + sLife * .62f) * (1 - .6f * sGal);
       if ((noise() * .5f + .5f) < dens) {
         int note = (int)((noise() * .5f + .5f) * 4.99f);
         float f = CH[chord][note] * (((noise() > .2f) && note < 3) ? 4.f : 2.f);
@@ -176,6 +191,10 @@ void audioRender(float* out, int frames) {
     }
 
     float L = 0, R = 0, sl = 0, sr = 0;
+    if (sGal > .002f) {  // il fondo della galassia: due voci basse che battono piano
+      const float a = osc(galPh[0], 55.f), b = osc(galPh[1], 55.6f), c = osc(galPh[2], 82.5f), sw = .6f + .4f * std::sin((float)songT * .35f); galLp += (noise() - galLp) * .006f;
+      const float x = (a + b + c * .6f * sw) * .030f * sGal + galLp * .30f * sGal; L += x; R += x * .94f; sl += x * .5f; sr += x * .5f;
+    }
 
     // Tappeto: 5 note, 3 oscillatori leggermente scordati.
     float pl = 0, pr = 0;

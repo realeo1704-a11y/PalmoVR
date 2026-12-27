@@ -5,10 +5,7 @@
 
 #include "audio.h"
 #include "font.h"
-
-namespace {
-
-const V3 WARM{1.f, .78f, .42f}, ICE{.55f, .80f, 1.f}, STAR{1.f, .92f, .70f}, RAINC{.50f, .72f, 1.f}, EMBER{1.f, .42f, .12f};
+#include "game_util.h"
 
 Palette palette(int id) {
   switch (id % 4) {
@@ -19,7 +16,7 @@ Palette palette(int id) {
   }
 }
 
-float hash3(int x, int y, int z, uint32_t s) {
+static float hash3(int x, int y, int z, uint32_t s) {
   uint32_t h = (uint32_t)x * 374761393u + (uint32_t)y * 668265263u + (uint32_t)z * 2147483647u + s * 3266489917u;
   h = (h ^ (h >> 13)) * 1274126177u;
   return (float)((h ^ (h >> 16)) & 0xFFFFFF) / 16777215.f;
@@ -68,8 +65,6 @@ void synthHand(int side, V3 pos, Q q, float trig, float sqz, V3* j) {
   p += norm(t * mixf(.40f, .0f, c) + f * .75f + air * mixf(.25f, .90f, c)) * .024f; j[J_THUMB + 3] = W(p);
 }
 
-}  // namespace
-
 // ================================================================ mondo
 
 int Game::nearest(V3 n, int start) const {
@@ -102,29 +97,33 @@ void Game::init(const char* saveFile) {
   dyn.assign(NV * 4, 0);
   geo.assign(NV * 4, 0);
   parts.reserve(4096);
+  // I primi 2562 punti dell'icosfera sono anche la griglia dei mondi piccoli; gli altri stanno a meta' tra due di loro.
+  const IcoMesh small = makeIco(PLANET_SUB - 1);
+  nbM.assign(NM * 6, -1);
+  auto linkM = [&](uint32_t a, uint32_t b) { int* s = &nbM[a * 6]; for (int i = 0; i < 6; i++) { if (s[i] == (int)b) return; if (s[i] < 0) { s[i] = (int)b; return; } } };
+  for (size_t i = 0; i < small.idx.size(); i += 3) for (int k = 0; k < 3; k++) { const uint32_t a = small.idx[i + k], b = small.idx[i + (k + 1) % 3]; linkM(a, b); linkM(b, a); }
+  mid.assign((NV - NM) * 2, 0);
+  for (int i = NM; i < NV; i++) { int q = 0; for (int k = 0; k < 6 && q < 2; k++) { const int o = nb[i * 6 + k]; if (o >= 0 && o < NM) mid[(i - NM) * 2 + q++] = o; } }
   if (!load()) newWorld(20261227u, 0);
 }
 
 void Game::newWorld(uint32_t sd, int pal) {
-  seed = sd; palId = pal;
+  if (gals.empty()) { gals.push_back({}); cur = 0; initGalaxy(gals[0], true); }
+  Genes g; g.pal = pal % 4; Body b; b.type = B_PLANET; b.r = .042f; b.m = .030f; b.w = makeWorld(sd, g, 0); b.p = galC + rot(frame, {.42f, 0, .06f});
+  homeId = addBody(b); circularize(*body(homeId), 1); home = body(homeId)->w; level = WORLD; gal = uni = 0;
+  loadHome0();
+}
+
+// Prepara il mondo in mano a partire dal suo seme: terre, posti per gli alberi, cielo.
+void Game::loadHome0() {
+  seed = home->seed;
   rng = Rng(seed);
-  // Quote: continenti morbidi piu' creste; il livello del mare e' un percentile, cosi' ogni mondo ha abbastanza terra.
-  V3 off = rng.dir() * 40.f;
-  std::vector<float> hs(NV);
-  for (int i = 0; i < NV; i++) {
-    V3 n = ico.v[i];
-    float c = fbm(n * 1.7f + off, seed, 5);
-    float r = 1 - std::fabs(2 * fbm(n * 3.1f + off * .7f, seed + 9, 4) - 1);
-    hs[i] = c + .22f * r * r * smooth(.42f, .60f, c);
-  }
-  std::vector<float> so = hs;
-  std::sort(so.begin(), so.end());
-  float sea = so[(size_t)(NV * .54f)], hi = so[(size_t)(NV * .999f)], lo = so[(size_t)(NV * .01f)];
+  const V3 off = rng.dir() * 40.f;
+  std::vector<float> hs; heights(seed, hs);
   landCells = 0;
   for (int i = 0; i < NV; i++) {
     Cell c;
-    c.n = ico.v[i];
-    c.h = hs[i] >= sea ? std::max(.002f, std::min(1.f, (hs[i] - sea) / (hi - sea))) : -std::max(.002f, std::min(1.f, (sea - hs[i]) / (sea - lo)));
+    c.n = ico.v[i]; c.h = hs[i];
     if (c.h > 0) landCells++;
     cells[i] = c;
     geo[i * 4] = c.n.x; geo[i * 4 + 1] = c.n.y; geo[i * 4 + 2] = c.n.z; geo[i * 4 + 3] = c.h;
@@ -143,9 +142,10 @@ void Game::newWorld(uint32_t sd, int pal) {
     s.type = (c.h < .06f && lat < .45f && grove > .4f) ? M_PALM : (c.h > .26f || lat > .62f || grove > .58f) ? M_CONIFER : M_ROUND;
     s.thr = rng.f(.42f, .80f); s.rot = rng.f(0, 2 * PI); s.size = rng.f(.75f, 1.25f);
     s.tint = mix({.80f, .85f, .72f}, {1.25f, 1.15f, 1.f}, rng.f());
+    s.base = s.type;
     sites.push_back(s);
   }
-  villages.clear(); boats.clear(); balloons.clear(); parts.clear();
+  villages.clear(); boats.clear(); balloons.clear(); parts.clear(); simAcc = 0; siteScan = 0;
   for (Meteor& m : meteor) m = Meteor{};
   for (Whale& w : whale) { w = Whale{}; w.wait = 3; }
   const V3 cp[3] = {{1.35f, .95f, .75f}, {-.35f, 1.62f, .55f}, {-1.55f, -.35f, .95f}};
@@ -154,15 +154,15 @@ void Game::newWorld(uint32_t sd, int pal) {
   moonP = rot(frame, V3{2.6f, .3f, -1.2f});
   pq = normq(frame * axisAngle({1, 0, .35f}, .38f));
   planetAng = {};
-  scale = 1; if (bangT < 0) viewScale = 1;
+  scale = viewScale = 1;
   lifeAvg = watered = worldTime = 0;
   trees = caught = impacts = 0;
   complete = false; rocketPhase = 0; rocketVillage = -1;
-  villageT = 6; meteorT = 14; balloonT = 8; milestones = 0; tutorial = 0; tutorialT = 0; hintMeteor = 0;
-  msg = Message{};
-  draw.pal = palette(palId);
+  villageT = 6; meteorT = 14; balloonT = 8; milestones = 0; tutorialT = 0;
+  draw.skin.pal = paletteOf(home->g);
   draw.geo = geo.data(); draw.geoDirty = true;
   draw.dyn = dyn.data(); draw.dynDirty = true; draw.planetDirty = true;
+  loadHome();
 }
 
 void Game::rainAt(V3 n, float amount, float radius) {
@@ -195,6 +195,7 @@ void Game::impact(V3 n) {
 // Diffusione della vita: ogni cella vuole acqua, luce media e vicini vivi.
 void Game::simulate(float dt) {
   const V3 sp = rot(conj(pq), sunP);
+  const float temp = home->temp - .22f * home->snow, tide = home->tide; const V3 tn = home->tideN;
   float sum = 0;
   for (int i = 0; i < NV; i++) {
     Cell& c = cells[i];
@@ -216,11 +217,13 @@ void Game::simulate(float dt) {
     if (coast && c.m < .20f) c.m += .01f * dt;
     if (light > 2.4f) { c.scorch += (light - 2.4f) * .22f * dt; c.m -= .20f * dt; }
     c.scorch = clampf(c.scorch - dt * .016f, 0, 1);
+    if (c.h < .25f && tide > .002f) { const float q = dot(c.n, tn); if (c.h < tide * (1.5f * q * q - .5f) * (1 - smooth(.05f, .25f, c.h))) c.m = std::max(c.m, .55f); }  // la marea bagna la riva
     c.m = clampf(c.m, 0, 1);
-    float cap = 1 - smooth(.45f, .80f, c.h) * .85f;
+    const float cap = (1 - smooth(.45f, .80f, c.h) * .85f) * lifeCap(localTemp(temp, c.n.y, c.h));
     if (c.m > .22f && c.sun > .09f && c.scorch < .35f)
       c.life += dt * (.020f + .23f * nl) * std::max(0.f, cap - c.life) * std::min(1.f, c.m * 1.6f) * std::min(1.f, c.sun * 2.2f);
     else if (c.m < .10f && c.life > .28f) c.life -= dt * .010f;
+    if (c.life > cap + .02f) c.life += (cap - c.life) * dt * .09f;  // il clima non regge piu' questa vita
     if (c.scorch > .4f) c.life -= dt * .25f * c.scorch;
     c.life = clampf(c.life, 0, 1);
     sum += c.life;
@@ -243,6 +246,7 @@ void Game::anchorTo(V3 p, Q q) {
   f.y = 0;
   f = norm(f);
   planetPos = p + f * .52f + V3{0, -.17f, 0};
+  seat = p; calmPos = planetPos;
   toHead = norm(p - planetPos);
   // Tutto il sistema gira insieme: sole, nuvole e anello devono stare davanti al giocatore, ovunque guardi.
   Q now = fromTo({0, 0, -1}, f), d = normq(now * conj(frame));
@@ -253,6 +257,12 @@ void Game::anchorTo(V3 p, Q q) {
   for (Meteor& m : meteor) { turn(m.p); turn(m.v); }
   for (Particle& k : parts) { turn(k.p); turn(k.v); }
   pq = normq(d * pq);
+  const V3 c = p + f * .95f + V3{0, -.22f, 0};
+  auto shift = [&](V3& v) { v = c + rot(d, v - galC); };
+  for (Galaxy& g : gals) for (Body& b : g.bodies) { shift(b.p); turn(b.v); b.q = normq(d * b.q); b.trail.clear(); }
+  for (Seed& k : seeds) { shift(k.p); turn(k.v); }
+  for (Gas& k : gas) shift(k.p);
+  galC = c;
 }
 
 void Game::updateHands(float dt) {
@@ -264,14 +274,14 @@ void Game::updateHands(float dt) {
     if (in.flat) {  // il puntatore diventa la mano destra, alla profondita' dell'oggetto
       h.active = s == 1;
       if (!h.active) continue;
-      if (h.held && h.kind != K_NONE) h.depth = clampf(h.depth + in.wheel * .04f, .15f, 1.4f);
       h.p = in.rayO + in.rayD * h.depth;
       h.q = headQ;
-      h.grab = in.press ? 1.f : 0.f;
+      h.grab = in.press ? 1.f : 0.f; h.whole = false; h.joints = false;
+      h.palm = h.p; h.palmN = rot(headQ, {0, 0, 1}); h.fwd = rot(headQ, {0, 0, -1});
       synthHand(1, h.p + V3{0, -.02f, .03f}, normq(headQ * axisAngle({1, 0, 0}, -1.2f)), h.grab, h.grab, h.j);
     } else {
       h.active = i.active;
-      if (!h.active) { if (h.held) { h.held = false; h.kind = K_NONE; } continue; }
+      if (!h.active) continue;
       h.joints = i.joints;
       if (i.joints) {
         for (int k = 0; k < J_COUNT; k++) h.j[k] = i.j[k];
@@ -280,21 +290,21 @@ void Game::updateHands(float dt) {
         float curl = (len(h.j[J_MIDDLE + 4] - h.j[J_PALM]) + len(h.j[J_RING + 4] - h.j[J_PALM])) * .5f;
         float fist = 1 - sat((curl - .045f) / .045f);
         h.grab = std::max(pinch, fist);
+        // Pugno: anche l'indice e' chiuso sul palmo. Nel pizzico l'indice resta fuori, comunque stiano le altre dita.
+        h.fist = fist > .62f && len(h.j[J_INDEX + 4] - h.j[J_PALM]) < .072f;
+        if (!h.held) h.whole = h.fist;
         h.p = tip;
         // Orientamento ricavato da tre punti stabili del palmo.
         V3 y = norm(h.j[J_MIDDLE + 1] - h.j[J_WRIST]), x = norm(h.j[J_INDEX + 1] - h.j[J_LITTLE + 1]);
         V3 z = norm(cross(x, y)); x = cross(y, z);
-        float tr = x.x + y.y + z.z; Q q;
-        if (tr > 0) { float k = std::sqrt(tr + 1) * 2; q = {(y.z - z.y) / k, (z.x - x.z) / k, (x.y - y.x) / k, k / 4}; }
-        else if (x.x > y.y && x.x > z.z) { float k = std::sqrt(1 + x.x - y.y - z.z) * 2; q = {k / 4, (y.x + x.y) / k, (z.x + x.z) / k, (y.z - z.y) / k}; }
-        else if (y.y > z.z) { float k = std::sqrt(1 + y.y - x.x - z.z) * 2; q = {(y.x + x.y) / k, k / 4, (z.y + y.z) / k, (z.x - x.z) / k}; }
-        else { float k = std::sqrt(1 + z.z - x.x - y.y) * 2; q = {(z.x + x.z) / k, (z.y + y.z) / k, k / 4, (x.y - y.x) / k}; }
-        h.q = normq(q);
+        h.q = basisQ(x, y, z);
+        h.palm = h.j[J_PALM]; h.palmN = s ? z : -z; h.fwd = y;
       } else {
         synthHand(s, i.pos, i.rot, i.trigger, i.squeeze, h.j);
         h.q = i.rot;
         h.p = i.pos + rot(i.rot, V3{s ? -.018f : .018f, -.040f, -.012f});
         h.grab = std::max(i.trigger, i.squeeze);
+        h.palm = h.j[J_PALM]; h.palmN = rot(i.rot, {s ? -1.f : 1.f, 0, 0}); h.fwd = rot(i.rot, {0, -1, 0});
       }
     }
     if (!was) { h.prev = h.p; h.v = {}; }
@@ -312,7 +322,6 @@ bool Game::reach(const Hand& h, int kind, int idx, float& score) const {
     case K_MOON: c = toWorld(moonP); r = R() * .20f; break;
     case K_CLOUD: c = toWorld(cloud[idx].p); r = R() * .42f; break;
     case K_METEOR: if (meteor[idx].state != 1) return false; c = toWorld(meteor[idx].p); r = .03f; tol = .085f; break;
-    case K_RING: if (!in.canRoom) return false; c = ringWorld(); r = R() * .24f; break;
     default: return false;
   }
   float d;
@@ -327,118 +336,6 @@ bool Game::reach(const Hand& h, int kind, int idx, float& score) const {
   }
   score = d;
   return d < 1;
-}
-
-void Game::updateGrab(float dt) {
-  for (int s = 0; s < 2; s++) {
-    Hand& h = hand[s];
-    if (!h.active) continue;
-    if (!h.held) {
-      float best = 1, sc;
-      h.hover = K_NONE;
-      auto tryIt = [&](int k, int i) { if (reach(h, k, i, sc) && sc < best) { best = sc; h.hover = k; h.hidx = i; } };
-      for (int i = 0; i < 4; i++) tryIt(K_METEOR, i);
-      tryIt(K_SUN, 0); tryIt(K_MOON, 0); tryIt(K_RING, 0);
-      for (int i = 0; i < 3; i++) tryIt(K_CLOUD, i);
-      tryIt(K_PLANET, 0);
-      if (in.flat && h.hover != K_NONE) {
-        V3 c = h.hover == K_SUN ? toWorld(sunP) : h.hover == K_MOON ? toWorld(moonP) : h.hover == K_CLOUD ? toWorld(cloud[h.hidx].p) : h.hover == K_METEOR ? toWorld(meteor[h.hidx].p) : planetPos;
-        h.depth = std::max(.1f, dot(c - in.rayO, in.rayD) - (h.hover == K_PLANET ? R() : 0));
-      }
-    }
-    // Isteresi: si afferra sopra .7, si lascia sotto .4
-    if (!h.held && h.grab > .7f) {
-      h.held = true;
-      h.kind = bangT >= 0 ? K_NONE : h.hover; h.idx = h.hidx;
-      if (h.kind == K_NONE) continue;
-      h.hapAmp = .5f; h.hapDur = .04f;
-      audioEvent(SFX_GRAB, h.kind == K_PLANET ? 220.f : h.kind == K_SUN ? 330.f : 440.f, .22f, pan(h.p));
-      if (h.kind == K_METEOR) {
-        Meteor& m = meteor[h.idx];
-        m.state = 2; m.t = 0; caught++;
-        h.hapAmp = 1; h.hapDur = .16f;
-        audioEvent(SFX_CHIME, audioNote(7), .5f, pan(h.p));
-        burst(m.p, STAR, 40, 1.6f, .9f, .05f);
-      } else if (h.kind == K_RING) {
-        wantRoom = !wantRoom;
-        audioEvent(SFX_WHOOSH, 0, .8f, pan(h.p));
-        audioEvent(SFX_CHIME, audioNote(wantRoom ? 5 : 8), .3f, pan(h.p));
-        h.kind = K_NONE;
-      } else {
-        V3 c = h.kind == K_PLANET ? planetPos : h.kind == K_SUN ? toWorld(sunP) : h.kind == K_MOON ? toWorld(moonP) : toWorld(cloud[h.idx].p);
-        h.offP = rot(conj(h.q), c - h.p);
-        h.offQ = conj(h.q) * pq;
-      }
-    } else if (h.held && h.grab < .4f) {
-      if (h.kind == K_METEOR) {
-        Meteor& m = meteor[h.idx];
-        V3 v = h.v * (1 / R());
-        if (len(v) > 5.f && dot(v, m.p) > 0) { m.state = 3; m.v = v; m.t = 0; audioEvent(SFX_WHOOSH, 0, .6f, pan(h.p)); }
-        else if (len(m.p) < 3.6f) {  // polvere di stelle: fertilizza e fa fiorire
-          V3 n = norm(m.p), k = rot(conj(pq), n);
-          for (int i = 0; i < 150; i++) spawn(m.p + rng.dir() * rng.f(0, .22f), rng.dir() * .5f - n * .3f, mix(STAR, {1, .55f, .75f}, rng.f()), rng.f(1.6f, 3.2f), rng.f(.02f, .05f), 1);
-          for (Cell& c : cells) { float d = dot(c.n, k); if (c.h > 0 && d > .72f) { float f = sat((d - .72f) * 5); c.m = std::max(c.m, .85f * f); c.life = std::max(c.life, std::min(.9f, c.life + .75f * f)); c.scorch *= 1 - f; } }
-          for (Site& t : sites) if (dot(t.n, k) > .80f) t.blossom = true;
-          for (int i = 0; i < 5; i++) audioEvent(SFX_CHIME, audioNote(5 + i * 2), .16f, pan(h.p));
-          m.state = 0; draw.planetDirty = true;
-          if (hintMeteor < 2) hintMeteor = 2;
-        } else { burst(m.p, STAR, 60, 1.2f, 1.4f, .05f); m.state = 0; }
-      } else if (h.kind == K_SUN) sunV = h.v * (.35f / R());
-      else if (h.kind == K_PLANET && !two) { planetVel = h.v; }
-      h.held = false; h.kind = K_NONE;
-    }
-  }
-
-  // --- pianeta: una mano lo porta, due mani lo ingrandiscono o lo schiacciano ---
-  Hand &a = hand[0], &b = hand[1];
-  bool A = a.active && a.held && a.kind == K_PLANET, B = b.active && b.held && b.kind == K_PLANET;
-  if (A && B) {
-    V3 d = b.p - a.p, mid = mix(a.p, b.p, .5f);
-    if (!two) { two = true; twoDist = std::max(.06f, len(d)); twoScale = scale; twoDir = d; twoMid = mid; twoPos = planetPos; twoQ = pq; bangCharge = 0; }
-    float want = twoScale * len(d) / twoDist;
-    scale = clampf(want, .55f, 2.6f);
-    pq = normq(fromTo(twoDir, d) * twoQ);
-    planetPos = mid + (twoPos - twoMid) * (scale / twoScale);
-    planetVel = {}; planetAng = {};
-    if (want < .60f && worldTime > 5) {
-      bangCharge += dt;
-      a.hapAmp = b.hapAmp = sat(.2f + bangCharge * .5f); a.hapDur = b.hapDur = .03f;
-      trauma = std::max(trauma, bangCharge * .35f);
-      if (bangCharge > 1.6f) startBigBang();
-    } else bangCharge = 0;
-  } else {
-    if (two) {  // la mano rimasta riprende la presa da dove si trova
-      two = false; bangCharge = 0;
-      for (Hand* h : {&a, &b}) if (h->held && h->kind == K_PLANET) { h->offP = rot(conj(h->q), planetPos - h->p); h->offQ = conj(h->q) * pq; }
-    }
-    Hand* h = A ? &a : B ? &b : nullptr;
-    if (h && in.flat) {
-      V3 d = h->v * (dt / R());
-      V3 ax = cross(toHead, d);
-      planetAng = ax * (1 / std::max(dt, 1e-3f));
-      pq = normq(axisAngle(ax, len(ax)) * pq);
-    } else if (h) {
-      Q nq = normq(h->q * h->offQ);
-      Q dq = nq * conj(pq);
-      if (dq.w < 0) dq = {-dq.x, -dq.y, -dq.z, -dq.w};
-      if (dt > 0) planetAng = mix(planetAng, V3{dq.x, dq.y, dq.z} * (2 / dt), damp(14, dt));
-      pq = nq;
-      planetPos = h->p + rot(h->q, h->offP);
-      planetVel = {};
-    } else {
-      float w = len(planetAng);
-      if (w > 12) planetAng = planetAng * (12 / w);
-      planetAng = planetAng * std::exp(-dt * .55f);
-      if (w > 1e-4f) pq = normq(axisAngle(planetAng, w * dt) * pq);
-      pq = normq(axisAngle({.12f, 1, 0}, dt * .055f) * pq);  // un giorno dura circa due minuti
-      planetPos += planetVel * dt;
-      planetVel = planetVel * std::exp(-dt * 2.2f);
-      V3 o = planetPos - head;  // non deve mai scappare fuori portata
-      float d = len(o);
-      if (d > .85f) planetPos += o * ((.85f - d) / d * damp(1.5f, dt));
-      if (d < .26f) planetPos += norm(o) * ((.26f - d) * damp(3, dt));
-    }
-  }
 }
 
 // ================================================================ cielo
@@ -463,14 +360,14 @@ void Game::updateSky(float dt) {
   if (!sunHeld) {
     sunP += sunV * dt; sunV = sunV * std::exp(-dt * 1.6f);
     float d = len(sunP);
-    if (d > 4.2f) sunP = sunP * mixf(1, 4.2f / d, damp(1.2f, dt));
-    if (d < 2.0f) sunP = norm(sunP) * mixf(d, 2.f, damp(1.5f, dt));
+    if (d > 4.4f) sunP = sunP * mixf(1, 4.4f / d, damp(1.2f, dt));
+    if (d < 1.60f) sunP = norm(sunP) * mixf(d, 1.60f, damp(1.5f, dt));
   }
   keepOut(sunP, 1.32f);
   if (!moonHeld) {
     // Orbita quasi frontale: gira attorno al pianeta senza mai passare vicino al viso.
     const V3 ax = norm({.2f, .55f, .81f});
-    V3 o = rot(frame, rot(axisAngle(ax, time * .085f), perp(ax) * 2.75f));
+    V3 o = rot(frame, rot(axisAngle(ax, trailT * .085f), perp(ax) * 2.75f));
     moonP = mix(moonP, o, damp(.8f, dt));
   }
   keepOut(moonP, 1.28f);
@@ -483,7 +380,7 @@ void Game::updateSky(float dt) {
       c.rain = std::max(0.f, c.rain - dt * 2.5f);
       // Un mondo vivo innaffia se stesso.
       if (c.water > .55f && lifeAvg > .25f && !sea) c.rain = std::max(c.rain, .22f);
-      c.p = rot(axisAngle({.1f * std::sin(i * 2.f), 1, 0}, dt * (.030f + .008f * i)), c.p);
+      c.p = rot(axisAngle({.1f * std::sin(i * 2.f), 1, 0}, dt * std::min(timeK, 10.f) * (.030f + .008f * i)), c.p);
       float d = len(c.p), want = 1.62f + .10f * std::sin(time * .4f + c.phase);
       c.p = c.p * (1 + (want / d - 1) * damp(.9f, dt));
       for (int k = 0; k < 3; k++) if (k != i) { V3 o = c.p - cloud[k].p; float l = len(o); if (l < .95f) c.p += norm(o) * ((.95f - l) * damp(.7f, dt)); }
@@ -506,7 +403,7 @@ void Game::updateSky(float dt) {
 }
 
 void Game::updateMeteors(float dt) {
-  if (rocketPhase == 0 && bangT < 0 && lifeAvg > .16f && villages.size() > 0) {
+  if (rocketPhase == 0 && lifeAvg > .16f && villages.size() > 0) {
     meteorT -= dt;
     if (meteorT <= 0) {
       for (Meteor& m : meteor) {
@@ -571,7 +468,9 @@ void Game::updateTrees(float dt) {
   bool moving = false;
   for (Site& s : sites) {
     const Cell& c = cells[s.cell];
-    float want = !s.blocked && c.life > s.thr && c.scorch < .3f ? sat(.55f + (c.life - s.thr) * 1.8f) : 0.f;
+    const int kind = floraFor(home->g, localTemp(home->temp, c.n.y, c.h), c.h, std::fmod(s.rot * .37f + s.size, 1.f), s.base);
+    if (s.g < .02f) s.type = (uint8_t)kind;
+    float want = !s.blocked && c.life > s.thr * .92f && c.scorch < .3f && s.type == kind ? sat(.55f + (c.life - s.thr) * 1.8f) : 0.f;
     if (s.g < .02f && want > 0) {
       if (rng.f() > dt * .9f) continue;  // spuntano uno alla volta, non a ondate
       s.g = .03f; s.v = 2;
@@ -716,7 +615,7 @@ void Game::updateSeaAir(float dt) {
 
 void Game::updateRocket(float dt) {
   if (rocketPhase == 0) {
-    if (!complete && villages.size() >= 5 && balloons.size() >= 3 && lifeAvg > .55f && bangT < 0) {
+    if (!complete && villages.size() >= 5 && balloons.size() >= 3 && lifeAvg > .52f) {
       rocketVillage = 0; float bs = -2;
       for (int i = 0; i < (int)villages.size(); i++) { float s = dot(rot(pq, villages[i].n), toHead); if (s > bs && villages[i].houses.size() > 2) { bs = s; rocketVillage = i; } }
       rocketPhase = 1; rocketT = 0;
@@ -776,19 +675,10 @@ void Game::updateRocket(float dt) {
       float o = len(rocketP); if (o < padR) rocketP = norm(rocketP) * padR;
       rocketUp = norm(mix(rocketUp, pad, damp(2, dt)));
       if (rocketT < 6.5f) flame(.8f);
-      if (rocketT > 7.5f) { rocketPhase = 6; rocketT = 0; say("QUESTO MONDO VIVE", in.flat ? "" : "SCHIACCIALO TRA LE MANI PER UN BIG BANG", 14, 18); }
+      if (rocketT > 7.5f) { rocketPhase = 6; rocketT = 0; worlds++; home->complete = true; say("QUESTO MONDO VIVE", in.flat ? "" : "SCHIACCIALO TRA LE MANI: ANDR" A_GRAVE " NELLA TUA GALASSIA", 14, 18); }
       break; }
     default: rocketP = pad * padR; rocketUp = pad; rocketV = {};
   }
-}
-
-void Game::startBigBang() {
-  if (bangT >= 0) return;
-  bangT = 0;
-  for (Hand& h : hand) { h.kind = K_NONE; h.hapAmp = 1; h.hapDur = .5f; }
-  two = false; bangCharge = 0;
-  audioEvent(SFX_BIGBANG, 0, 1.f, 0);
-  if (complete) { gallery.push_back(palId); worlds++; }
 }
 
 // ================================================================ particelle
@@ -829,6 +719,7 @@ void Game::say(const char* t, const char* s, float dur, int id) {
 
 void Game::updateStory(float dt) {
   msg.t += dt;
+  if (introT >= 0) return;
   tutorialT += dt;
   const bool idle = msg.t > msg.dur + .5f;
   const char* how = in.flat ? "CLICCA E TRASCINA" : (hand[0].joints || hand[1].joints) ? "PIZZICA CON LE DITA" : "GRILLETTO O IMPUGNATURA";
@@ -836,17 +727,28 @@ void Game::updateStory(float dt) {
   for (Hand& h : hand) if (h.active && h.held) { holdCloud |= h.kind == K_CLOUD; holdSun |= h.kind == K_SUN; }
   const bool busy = msg.id >= 10 && msg.t < msg.dur;
   auto teach = [&](const char* a, const char* b, int id) { if (!busy) say(a, b, 1e6f, id); };
-  switch (tutorial) {
-    case 0: if (worldTime > 2.5f && !holdCloud) teach("PRENDI UNA NUVOLA", how, 1); if (holdCloud) { tutorial = 1; tutorialT = 0; } break;
+  if (level != WORLD) { if (msg.dur > 1e5f) msg.dur = msg.t + .5f; }
+  else switch (tutorial) {
+    case 0: if (worldTime > 2.5f && !holdCloud) teach("PRENDI UNA NUVOLA", how, 1);
+      if (holdCloud) { tutorial = 1; tutorialT = 0; } break;
     case 1: teach("TIENILA SUL MONDO", "FALLO TORNARE VIVO", 2); if (watered > .10f) { tutorial = 2; tutorialT = 0; } break;
     case 2: teach("ORA PRENDI IL SOLE", "LA VITA CERCA ACQUA E LUCE", 3); if (holdSun || tutorialT > 22) { tutorial = 3; if (msg.id == 3) msg.dur = msg.t + 2.5f; } break;
     default: break;
   }
-  if (tutorial >= 3 || lifeAvg > .1f) {
+  if (level == WORLD && (tutorial >= 3 || lifeAvg > .1f)) {
     if (trees > 25 && once(0)) say("IL PRIMO BOSCO", "", 5, 10);
     if (idle && impacts > 0 && once(4)) say("LA VITA RICRESCE", "SEMPRE", 6, 19);
     if (idle && moonP.z > 0 && villages.size() >= 2 && once(5)) say("ANCHE LA LUNA", "SI PU" O_GRAVE " PRENDERE", 6, 22);
   }
+  // Un gesto per volta, e solo quelli che non sono ancora stati fatti.
+  if (tutorial < 3 || !idle || in.flat) { idleT = 0; return; }
+  idleT += dt; if (idleT < (learned >> L_MENU & 1 ? 26.f : 9.f)) return; idleT = 0;
+  auto undone = [&](int bit) { return !(learned >> bit & 1); };
+  if (!(learned >> L_OLD & 1) && worlds > 0) { learned |= 1u << L_OLD; say("I TUOI VECCHI MONDI SONO TORNATI", "TI ASPETTANO NELLA GALASSIA", 9, 86); return; }
+  if (undone(L_MENU)) { say("GIRA IL PALMO SINISTRO", "VERSO DI TE: CI TROVI I PULSANTI", 8, 80); return; }
+  const int W[6][2] = {{L_STORM, 4}, {L_CYCLONE, 5}, {L_NIGHT, 8}, {L_TIME, 7}, {L_SNOW, 6}, {L_CRUSH, 0}}, G[6][2] = {{L_DUST, 2}, {L_TUFT, 1}, {L_MOON, 3}, {L_TIME, 7}, {L_CROSS, 9}, {L_UNIVERSE, 10}};
+  if (level == WORLD && lifeAvg > .10f) { for (auto& k : W) if (undone(k[0])) { guidePage = k[1]; guide(); return; } }
+  if (level == GALAXY) for (auto& k : G) if (undone(k[0])) { guidePage = k[1]; guide(); return; }
 }
 
 void Game::update(const FrameInput& fi) {
@@ -856,47 +758,58 @@ void Game::update(const FrameInput& fi) {
   head = in.headPos; headQ = in.headRot;
   if (!anchored) { anchorTo(head, headQ); anchored = true; }
   toHead = norm(head - planetPos);
-  time += dt; worldTime += dt;
-  if (in.toggleRoom && in.canRoom) { wantRoom = !wantRoom; audioEvent(SFX_WHOOSH, 0, .8f, 0); }
-  if (!in.canRoom) wantRoom = false;
-  draw.room += ((wantRoom ? 1.f : 0.f) - draw.room) * damp(3.5f, dt);
-  if (std::fabs(draw.room - (wantRoom ? 1.f : 0.f)) < .002f) draw.room = wantRoom ? 1.f : 0.f;
+  time += dt; worldTime += dt; trailT += dt * std::min(timeK, 10.f);
+  if (!in.canRoom) draw.room = 0;
+  const float room = wantRoom && in.canRoom ? 1.f : 0.f;
+  draw.room += (room - draw.room) * damp(3.5f, dt);
+  if (std::fabs(draw.room - room) < .002f) draw.room = room;
+  draw.flash = std::max(0.f, draw.flash - dt * 1.6f);
 
   updateHands(dt);
+  updateMenu(dt);
+  updateGestures(dt);
   updateGrab(dt);
-  if (bangT >= 0) {  // implosione, lampo, mondo nuovo
-    float was = bangT;
-    bangT += dt;
-    if (was < .7f && bangT >= .7f) {
-      std::vector<int> g = gallery;
-      newWorld(seed * 1664525u + 1013904223u, palId + 1);
-      gallery = g;
-      viewScale = .01f;
-      for (int i = 0; i < 500; i++) { V3 d = rng.dir(); spawn(d * .5f, d * rng.f(1.f, 14.f), mix(STAR, i % 2 ? ICE : V3{1, .5f, .8f}, rng.f()), rng.f(1.f, 3.5f), rng.f(.04f, .14f), 0); }
-      save();
-    }
-    draw.flash = bangT < .7f ? smooth(.3f, .7f, bangT) : std::exp(-(bangT - .7f) * 2.2f);
-    if (bangT < .7f) viewScale = std::max(.02f, scale * (1 - smooth(0, .68f, bangT)));
-    else { float t = bangT - .7f; viewScale = std::max(.02f, 1 - std::exp(-t * 2.2f) * std::cos(t * 4.5f)); }
-    if (bangT > 3.6f) { bangT = -1; draw.flash = 0; viewScale = scale = 1; }
-  } else viewScale += (scale - viewScale) * damp(18, dt);
-  updateSky(dt);
-  simAcc += dt;
-  if (simAcc >= .1f) { simulate(simAcc); simAcc = 0; }
-  updateTrees(dt);
-  updateVillages(dt);
-  updateSeaAir(dt);
-  updateMeteors(dt);
-  updateRocket(dt);
+  if (introT >= 0) {  // si apre un portale e il mondo ne esce
+    const V3 from = calmPos + rot(frame, {0, .10f, -.75f}); const float was = introT; introT += dt;
+    if (was < .05f && introT >= .05f) openPortal(from, .34f, ICE, VIOLET, 2.2f);
+    const float k = smooth(.7f, 2.4f, introT);
+    planetPos = mix(from, calmPos, k) + V3{0, .10f * std::sin(k * PI), 0}; planetVel = {}; viewScale = std::max(.02f, scale * k);
+    if (introT > 2.5f) { introT = -1; for (int i = 0; i < 4; i++) audioEvent(SFX_CHIME, audioNote(4 + i * 2), .12f, 0); }
+  } else if (level == WORLD) viewScale += (scale - viewScale) * damp(gal > .02f && !two ? 4.5f : 18.f, dt);
+  const float T = dt * timeK;
+  updateClimate(dt);
+  if (level == WORLD) {
+    updateSky(dt);
+    simAcc += T;
+    const float step = timeK > 4 ? .5f : .1f;
+    for (int k = 0; k < 2 && simAcc >= step; k++) { simulate(std::max(step, std::min(simAcc, .15f))); simAcc = std::max(0.f, simAcc - std::max(step, .1f)); }
+    simAcc = std::min(simAcc, step);
+    updateTrees(std::min(T, .12f));
+    updateVillages(dt * std::min(timeK, 6.f));
+    updateSeaAir(dt * std::min(timeK, 4.f));
+    updateMeteors(dt);
+    updateRocket(dt);
+    if (home->giant <= 0 && lifeAvg > .48f) for (int i = 0; i < NM; i++) home->c[i].life = cells[i].life;
+    const float g0 = home->giant; updateGiant(*home, T); if (home->giant != g0) draw.planetDirty = true;
+    updateWeather(*home, homeRef(), dt);
+  }
+  updateGalaxy(dt);
+  updateUniverse(dt);
+  if (level != WORLD) if (const Body* b = body(homeId)) { planetPos = b->p; viewScale = b->r * b->show / BASE_R; pq = b->q; }
+  updateGas(dt);
+  updatePen(dt);
+  updateExtras(dt);
   updateParticles(dt);
-  if (bangT < 0) updateStory(dt);
+  updateStory(dt);
   trauma = std::max(0.f, trauma - dt * 1.3f);
 
   float rain = 0, rp = 0, met = 0, mp = 0;
-  for (Cloud& c : cloud) if (c.rain > rain) { rain = c.rain; rp = pan(toWorld(c.p)); }
+  if (level == WORLD) for (Cloud& c : cloud) if (c.rain > rain) { rain = c.rain; rp = pan(toWorld(c.p)); }
   for (Meteor& m : meteor) if (m.state == 1) { float l = 1 - smooth(1.2f, 11.f, len(m.p)); if (l > met) { met = l; mp = pan(toWorld(m.p)); } }
-  float rum = rocketPhase == 2 ? 1.f : rocketPhase == 3 ? .45f : rocketPhase == 5 && rocketT < 6.5f ? .3f : 0.f;
-  audioLevels(rain, rp, met, mp, std::max(rum, sat(bangCharge * .6f)), lifeAvg, (float)villages.size());
+  if (level == WORLD && home->storm > 0) rain = std::max(rain, .9f);
+  float rum = level != WORLD ? 0.f : rocketPhase == 2 ? 1.f : rocketPhase == 3 ? .45f : rocketPhase == 5 && rocketT < 6.5f ? .3f : 0.f;
+  audioLevels(rain, rp, met, mp, std::max(rum, sat(crush)), level == WORLD ? lifeAvg : .25f, level == WORLD ? (float)villages.size() : 0.f);
+  audioMode(gal);
 
   saveT += dt;
   if (saveT > 45) { saveT = 0; save(); }
@@ -951,7 +864,7 @@ void Game::drawHand(const Hand& h) {
 
 void Game::buildDraw() {
   DrawList& d = draw;
-  d.pts.clear(); d.lines.clear();
+  d.pts.clear(); d.lines.clear(); d.discs.clear(); d.minis.clear();
   for (auto& v : d.world) v.clear();
   const float r = R();
   V3 shake = trauma > 0 ? V3{std::sin(time * 71), std::sin(time * 83 + 1), std::sin(time * 67 + 2)} * (.006f * trauma * trauma) : V3{};
@@ -959,25 +872,36 @@ void Game::buildDraw() {
   planetPos += shake;
   d.C = planetPos; d.R = r; d.planetM = trs(planetPos, pq, r);
   d.sun = toWorld(sunP); d.sunK = 1.9f * r;
-  d.time = time; d.life = sat(lifeAvg * 1.6f);
-  if (bangT < 0) d.flash = 0;
+  d.time = time; d.showMain = level == WORLD;
+  if (home) { d.skin = skinOf(*home, planetPos); if (level == WORLD) d.skin.life = sat(lifeAvg * 1.6f); }
+  const float near = 1 - smooth(0, .75f, gal), far = smooth(0, 1, gal);  // da vicino il mondo ha il suo piccolo sole; nella galassia c'e' una stella vera
+  const V3 star = lightCol(); d.starCol = star;
+  if (far > 0) for (const Body& b : bodies()) if (b.type == B_STAR || b.type == B_HOLE || b.type == B_PULSAR) { d.sun = mix(d.sun, b.p, far); d.sunK = mixf(d.sunK, .46f, far); break; }
+  drawGalaxy(); drawSky(); drawExtras();
+  if (level == WORLD) drawWeather(*home, homeRef());
+  const bool sys = near > .02f;  // sole, luna, nuvole e il resto del piccolo sistema attorno al mondo in mano
 
   // Alberi e case: rifatti solo quando qualcosa cresce
   if (d.planetDirty) {
     for (auto& v : d.planet) v.clear();
-    const Palette& P = d.pal;
+    const Palette& P = d.skin.pal;
     for (const Site& s : sites) {
       if (s.g < .02f) continue;
       V3 t = rot(axisAngle(s.n, s.rot), perp(s.n)), b = cross(t, s.n);
       float k = .050f * s.size * s.g;
-      V3 col = mix(P.lush, P.grass, s.type == M_PALM ? .75f : s.type == M_ROUND ? .45f : .08f) * s.tint;
+      V3 col = mix(P.lush, P.grass, s.type == M_PALM || s.type == M_CACTUS ? .75f : s.type == M_ROUND ? .45f : s.type >= M_MUSH && s.type <= M_SPIRA ? .9f : .08f) * s.tint * (s.type >= M_MUSH && s.type <= M_SPIRA ? 1.35f : 1.f);
       if (s.blossom) col = mix(lin(1, .66f, .80f), lin(1, .90f, .95f), s.tint.x - .7f);
-      d.planet[s.type].push_back(makeInst(s.n * s.r, t * k, s.n * k, b * k, col));
+      if (s.type >= M_CACTUS) k *= 1.15f;
+      Inst in1 = makeInst(s.n * s.r, t * k, s.n * k, b * k, col); in1.e[0] = s.n.x; in1.e[1] = s.n.y; in1.e[2] = s.n.z; d.planet[s.type].push_back(in1);
     }
     for (const Village& v : villages) for (const House& h : v.houses) {
       float g = h.g * (1 + .35f * std::sin(h.g * PI)), k = h.size * g;
       V3 t = rot(axisAngle(h.n, h.rot), perp(h.n)), b = cross(t, h.n);
-      d.planet[h.type].push_back(makeInst(h.n * h.r, t * k, h.n * k, b * k, h.tint));
+      Inst in1 = makeInst(h.n * h.r, t * k, h.n * k, b * k, h.tint); in1.e[0] = h.n.x; in1.e[1] = h.n.y; in1.e[2] = h.n.z; d.planet[h.type].push_back(in1);
+    }
+    if (home->giant > .01f && home->giantCell >= 0) {  // la pianta piu' grande del suo mondo
+      const V3 n = cells[home->giantCell].n, t = perp(n), b = cross(t, n); const float k = 1.40f * smooth(0, 1, home->giant);
+      Inst in1 = makeInst(n * (1 + terrainDisp(cells[home->giantCell].h) - .01f), t * k, n * k, b * k, home->giantType == M_BLOOM ? hue(home->g.leaf + .92f) * .8f + V3{.25f, .2f, .22f} : mix(P.lush, P.grass, .4f) * 1.1f); in1.e[0] = n.x; in1.e[1] = n.y; in1.e[2] = n.z; d.planet[home->giantType].push_back(in1);
     }
   }
   // Tutto cio' che si muove sul pianeta: base (n, avanti) -> mondo
@@ -986,12 +910,12 @@ void Game::buildDraw() {
     float k = size * r;
     d.world[m].push_back(makeInst(toWorld(y * alt), x * k, y * k, z * k, tint, emis));
   };
-  for (const Boat& b : boats) place(M_BOAT, b.n, b.dir, 1.006f + .003f * std::sin(time * 2 + b.n.x * 20), .062f, b.tint);
-  for (const Balloon& b : balloons) {
+  if (level == WORLD) for (const Boat& b : boats) place(M_BOAT, b.n, b.dir, 1.006f + .003f * std::sin(time * 2 + b.n.x * 20), .062f, b.tint);
+  if (level == WORLD) for (const Balloon& b : balloons) {
     place(M_BALLOON, b.n, b.drift, 1.05f + b.alt, .105f * sat(b.t * .5f), b.tint);
     point(toWorld(rot(pq, b.n) * (1.05f + b.alt + .025f)), r * .05f, WARM, .35f + .25f * std::sin(b.t * 3));
   }
-  for (const Whale& w : whale) if (w.on) {
+  if (level == WORLD) for (const Whale& w : whale) if (w.on) {
     float a = w.t * .42f, alt = 1 + .30f * std::sin(PI * w.t) - .07f;
     V3 ax = cross(w.n, w.dir), n = rot(axisAngle(ax, a), w.n), f = rot(axisAngle(ax, a), w.dir);
     float pitch = std::cos(PI * w.t) * 1.05f;
@@ -1001,7 +925,7 @@ void Game::buildDraw() {
     d.world[M_WHALE].push_back(makeInst(toWorld(rot(pq, n) * alt), x * k, y * k, z * k));
   }
   // Fasci dei fari, solo di notte
-  for (const Village& v : villages) for (const House& h : v.houses) if (h.type == M_LIGHTHOUSE && h.g >= 1) {
+  if (level == WORLD) for (const Village& v : villages) for (const House& h : v.houses) if (h.type == M_LIGHTHOUSE && h.g >= 1) {
     V3 n = rot(pq, h.n), p = n * (h.r + 1.53f * h.size);
     float night = 1 - smooth(-.05f, .25f, dot(n, norm(sunP - p)));
     if (night < .05f) continue;
@@ -1013,12 +937,12 @@ void Game::buildDraw() {
 
   // Sole
   V3 sw = toWorld(sunP);
-  float sr = r * .20f;
-  d.world[M_BALL].push_back(makeInst(sw, {sr, 0, 0}, {0, sr, 0}, {0, 0, sr}, {1, .66f, .26f}, 2.2f));
+  float sr = r * .20f * near; const V3 sc = mix(V3{1, .66f, .26f}, star, len(star - V3{1, 1, 1}) > .02f ? .75f : 0.f);
+  d.world[M_BALL].push_back(makeInst(sw, {sr, 0, 0}, {0, sr, 0}, {0, 0, sr}, sc, 2.2f));
   point(sw, sr * 5.5f, {1, .55f, .20f}, .50f); point(sw, sr * 2.2f, {1, .75f, .40f}, .55f);
   for (int i = 0; i < 9; i++) { float a = i * 2.4f + time * .15f, l = 1.35f + .30f * std::sin(time * 1.7f + i * 1.9f); V3 fr = norm(head - sw), t = perp(fr), b = cross(fr, t), q = t * std::cos(a) + b * std::sin(a); d.lines.push_back({sw + q * (sr * .95f), sr * .16f, sw + q * (sr * l), sr * .02f, 1, .62f, .28f, .5f}); }
   // Luna
-  V3 mw = toWorld(moonP); float mr = r * .13f;
+  V3 mw = toWorld(moonP); float mr = r * .13f * near;
   d.world[M_BALL].push_back(makeInst(mw, {mr, 0, 0}, {0, mr, 0}, {0, 0, mr}, {.78f, .78f, .86f}, 0, .1f));
   const V3 cr[4] = {{.5f, .4f, .7f}, {-.6f, .2f, .6f}, {.1f, -.6f, .7f}, {-.2f, .7f, .5f}};
   for (V3 c : cr) { V3 n = norm(c); float k = mr * .30f; d.world[M_BALL].push_back(makeInst(mw + n * (mr * .80f), {k, 0, 0}, {0, k, 0}, {0, 0, k}, {.62f, .62f, .72f}, 0, .1f)); }
@@ -1026,9 +950,10 @@ void Game::buildDraw() {
   // Nuvole
   const float puff[14][4] = {{0, .02f, 0, .20f}, {.19f, -.01f, .05f, .165f}, {-.20f, 0, -.04f, .170f}, {.10f, .11f, -.07f, .145f}, {-.09f, .12f, .06f, .150f}, {.06f, -.02f, .17f, .145f}, {-.05f, -.02f, -.18f, .145f},
                              {.33f, -.04f, 0, .105f}, {-.34f, -.03f, .03f, .110f}, {-.15f, -.02f, .15f, .125f}, {.18f, 0, -.14f, .125f}, {.01f, .19f, -.01f, .105f}, {-.25f, .07f, .05f, .105f}, {.25f, .07f, -.03f, .105f}};
-  for (int i = 0; i < 3; i++) {
+  for (int i = 0; i < 3; i++) d.cloudR[i] = 0;
+  if (sys) for (int i = 0; i < 3; i++) {
     Cloud& c = cloud[i];
-    float g = .55f + .45f * c.water;
+    float g = (.55f + .45f * c.water) * near;
     V3 tint = mix({1.f, 1.f, 1.02f}, {.50f, .56f, .68f}, c.rain * .8f) * (.80f + .2f * c.water);
     d.clouds[i] = toWorld(c.p); d.cloudR[i] = r * .34f * g;
     for (int k = 0; k < 14; k++) {
@@ -1041,7 +966,7 @@ void Game::buildDraw() {
     }
   }
   // Meteore
-  for (const Meteor& m : meteor) if (m.state) {
+  if (level == WORLD) for (const Meteor& m : meteor) if (m.state) {
     V3 p = toWorld(m.p); float k = std::max(.014f, m.size * r) * (m.state == 2 ? .8f : 1.f);
     d.world[M_ROCK].push_back(makeInst(p, rot(m.q, {k, 0, 0}), rot(m.q, {0, k, 0}), rot(m.q, {0, 0, k}), {1, 1, 1}, m.state == 1 ? .25f : .5f));
     V3 c = m.state == 1 ? EMBER : STAR;
@@ -1053,7 +978,7 @@ void Game::buildDraw() {
     }
   }
   // Razzo
-  if (rocketPhase > 0) {
+  if (rocketPhase > 0 && level == WORLD) {
     float g = rocketPhase == 1 ? smooth(0, 9, rocketT) : 1, k = r * .16f * std::max(.02f, g);
     V3 y = rocketUp, x = perp(y), z = cross(x, y);
     d.world[M_ROCKET].push_back(makeInst(toWorld(rocketP), x * k, y * k, z * k));
@@ -1065,23 +990,6 @@ void Game::buildDraw() {
     float a = sat(p.life / p.max * 1.6f);
     if (p.kind == 2) d.lines.push_back({toWorld(p.p), r * .006f, toWorld(p.p - p.v * .035f), r * .002f, p.c.x, p.c.y, p.c.z, .55f});
     else point(toWorld(p.p), p.size * r, p.c, a * .9f);
-  }
-  // Mondi completati: brillano lontani, sopra la testa del pianeta
-  for (size_t i = 0; i < gallery.size() && i < 12; i++) {
-    float a = -.62f + .21f * (i % 7), e = .55f + .20f * (i / 7);
-    V3 f = norm(V3{planetPos.x - head.x, 0, planetPos.z - head.z}), rt = cross(f, {0, 1, 0});
-    V3 p = head + (f * std::cos(a) + rt * std::sin(a)) * (2.3f * std::cos(e)) + V3{0, 2.3f * std::sin(e), 0};
-    Palette g = palette(gallery[i]); float k = .055f;
-    d.world[M_BALL].push_back(makeInst(p, {k, 0, 0}, {0, k, 0}, {0, 0, k}, mix(g.grass, g.shallow, .4f) * 1.4f, 0, .4f));
-    point(p, k * 2.6f, g.atmo, .35f);
-  }
-  // Anello stanza/cosmo
-  if (in.canRoom && bangT < 0) {
-    V3 p = ringWorld(), n = norm(head - p);
-    float k = r * .22f, pu = .7f + .3f * std::sin(time * 2);
-    ring(p, n, k, .0022f, wantRoom ? WARM : ICE, .8f * pu, 32); ring(p, n, k * .86f, .0012f, {1, 1, 1}, .4f, 32);
-    V3 rt = norm(cross({0, 1, 0}, n));
-    drawText(wantRoom ? "COSMO" : "STANZA", p, rt, cross(n, rt), .011f, 1, .8f, wantRoom ? ICE : WARM);
   }
   // Cosa posso prendere? Un anello sottile lo dice.
   auto halo = [&](int kind, int idx, float al) {
@@ -1096,70 +1004,54 @@ void Game::buildDraw() {
     if (msg.id == 1) for (int i = 0; i < 3; i++) halo(K_CLOUD, i, pu);
     if (msg.id == 3) halo(K_SUN, 0, pu);
   }
-  if (bangCharge > 0) ring(planetPos, toHead, r * (1.9f - .5f * bangCharge), .003f, {1, 1, 1}, sat(bangCharge));
+  if (crush > 0) ring(planetPos, toHead, r * (1.9f - .9f * crush), .003f, {1, 1, 1}, sat(crush * 2));
+  drawMenu();
   // Testo: dietro e sopra il pianeta, rivolto verso gli occhi
   if (!msg.text.empty() && msg.t < msg.dur) {
     float a = std::min(sat(msg.t * 1.5f), sat((msg.dur - msg.t) * 1.2f));
-    V3 f = planetPos - head; f.y = 0; f = norm(f);
-    V3 p = head + f * .95f; p.y = std::max(planetPos.y + r * 2.9f, head.y + (in.flat ? .235f : .36f));
+    V3 f = planetPos - head; f.y = 0; f = level == WORLD && gal < .1f ? norm(f) : rot(frame, {0, 0, -1});
+    V3 p = head + f * .95f; p.y = level != WORLD || gal > .1f ? head.y + (in.flat ? .33f : .34f) : std::max(planetPos.y + r * 2.9f, head.y + (in.flat ? .235f : .36f));
     V3 n = norm(head - p), rt = norm(cross({0, 1, 0}, n)), up = cross(n, rt);
-    float big = msg.id == 16 || msg.id == 17 ? .062f : .038f;
+    float big = msg.id == 16 || msg.id == 17 ? .062f : .038f, small = .019f;
+    const float wide = in.flat ? .80f : 1.02f;  // i titoli lunghi si stringono
+    big = std::min(big, wide * 1.35f / (float)std::max<size_t>(1, msg.text.size())); small = std::min(small, wide * 1.35f / (float)std::max<size_t>(1, msg.sub.size()));
     drawText(msg.text, p, rt, up, big, sat(msg.t / 1.4f), a, STAR);
-    if (!msg.sub.empty()) drawText(msg.sub, p - up * (big * 1.55f), rt, up, .019f, sat((msg.t - .7f) / 1.2f), a * .8f, ICE);
+    if (!msg.sub.empty()) drawText(msg.sub, p - up * (big * 1.0f + small * 1.4f), rt, up, small, sat((msg.t - .7f) / 1.2f), a * .8f, ICE);
   }
   for (const Hand& h : hand) drawHand(h);
   planetPos = keep;
 }
 
-// ================================================================ salvataggio
+// ================================================================ scintille, portali, scritte volanti
 
-namespace {
-constexpr uint32_t SAVE_MAGIC = 0x314D4C50;  // "PLM1"
-struct SaveHead { uint32_t magic, seed; int32_t pal, villages, gallery; uint32_t milestones; int32_t complete, tutorial, worlds, hint; };
-struct SaveVillage { int32_t cell, target, light; };
-}  // namespace
-
-void Game::save() {
-  if (path.empty()) return;
-  std::string tmp = path + ".tmp";  // scrittura atomica: un'interruzione non rovina il mondo salvato
-  FILE* f = std::fopen(tmp.c_str(), "wb");
-  if (!f) return;
-  SaveHead h{SAVE_MAGIC, seed, palId, (int32_t)villages.size(), (int32_t)gallery.size(), milestones, complete, tutorial, worlds, hintMeteor};
-  bool ok = std::fwrite(&h, sizeof h, 1, f) == 1;
-  std::vector<uint8_t> b(NV * 2);
-  for (int i = 0; i < NV; i++) { b[i * 2] = (uint8_t)(cells[i].life * 255); b[i * 2 + 1] = (uint8_t)(cells[i].m * 255); }
-  ok = ok && std::fwrite(b.data(), b.size(), 1, f) == 1;
-  for (const Village& v : villages) { SaveVillage s{v.cell, v.target, v.lighthouse}; ok = ok && std::fwrite(&s, sizeof s, 1, f) == 1; }
-  for (int g : gallery) { int32_t x = g; ok = ok && std::fwrite(&x, 4, 1, f) == 1; }
-  ok = std::fclose(f) == 0 && ok;
-  if (ok) { std::remove(path.c_str()); std::rename(tmp.c_str(), path.c_str()); }
-  else std::remove(tmp.c_str());
+void Game::openPortal(V3 p, float r, V3 a, V3 b, float life) {
+  Portal q; q.p = p; q.n = norm(head - p); q.r = r; q.a = a; q.b = b; q.life = life; q.seed = rng.f(0, 9); portals.push_back(q);
+  audioEvent(SFX_WHOOSH, 0, .7f, pan(p)); audioEvent(SFX_WHALE, 90, .18f, pan(p));
+  for (int i = 0; i < 50; i++) { const float an = rng.f(0, 2 * PI); const V3 t = perp(q.n), u = cross(q.n, t), e = t * std::cos(an) + u * std::sin(an); spark(p + e * r * .3f, e * rng.f(.3f, .9f), a, rng.f(.4f, 1.f), .012f); }
 }
 
-bool Game::load() {
-  if (path.empty()) return false;
-  FILE* f = std::fopen(path.c_str(), "rb");
-  if (!f) return false;
-  SaveHead h{};
-  std::vector<uint8_t> b(NV * 2);
-  std::vector<SaveVillage> vs;
-  std::vector<int> gal;
-  bool ok = std::fread(&h, sizeof h, 1, f) == 1 && h.magic == SAVE_MAGIC && h.villages >= 0 && h.villages <= 6 && h.gallery >= 0 && h.gallery < 10000 && h.pal >= 0 &&
-            std::fread(b.data(), b.size(), 1, f) == 1;
-  for (int i = 0; ok && i < h.villages; i++) { SaveVillage s{}; ok = std::fread(&s, sizeof s, 1, f) == 1 && s.cell >= 0 && s.cell < NV && s.target >= 0 && s.target < 32; vs.push_back(s); }
-  for (int i = 0; ok && i < h.gallery; i++) { int32_t x = 0; ok = std::fread(&x, 4, 1, f) == 1 && x >= 0; gal.push_back(x); }
-  std::fclose(f);
-  if (!ok) return false;
-  newWorld(h.seed, h.pal);
-  for (int i = 0; i < NV; i++) { cells[i].life = cells[i].h > 0 ? b[i * 2] / 255.f : 0; cells[i].m = b[i * 2 + 1] / 255.f; cells[i].sun = .4f; }
-  for (const SaveVillage& s : vs) {
-    Village v{};
-    v.cell = s.cell; v.n = cells[s.cell].n; v.target = s.target; v.lighthouse = s.light != 0; v.timer = .3f;
-    villages.push_back(v);
-    for (Site& t : sites) if (dot(t.n, v.n) > std::cos(.15f)) t.blocked = true;
+void Game::updateExtras(float dt) {
+  for (Portal& p : portals) { p.t += dt; p.life -= dt; p.open += ((p.life > 0 ? 1.f : 0.f) - p.open) * damp(3.4f, dt); }
+  portals.erase(std::remove_if(portals.begin(), portals.end(), [](const Portal& p) { return p.life < 0 && p.open < .03f; }), portals.end());
+  for (Popup& p : pops) { p.t += dt; p.p.y += dt * .05f; }
+  pops.erase(std::remove_if(pops.begin(), pops.end(), [](const Popup& p) { return p.t > 1.7f; }), pops.end());
+  size_t w = 0;
+  for (Spark p : sparks) { p.life -= dt; if (p.life <= 0) continue; if (p.kind == 0) p.v = p.v * std::exp(-dt * 1.6f); else if (p.kind == 1) p.v.y -= .5f * dt; p.p += p.v * dt; sparks[w++] = p; }
+  sparks.resize(w);
+}
+
+void Game::drawExtras() {
+  for (const Portal& p : portals) draw.discs.push_back({p.p, p.r, p.n, D_PORTAL, p.a, p.open, p.b, p.seed});
+  for (const Spark& p : sparks) point(p.p, p.size, p.c, sat(p.life / p.max * 1.5f) * .9f);
+  for (const Popup& p : pops) label(p.s, p.p, p.size * smooth(0, .15f, p.t) * std::max(1.f, len(head - p.p) * 1.3f), p.c, sat((1.7f - p.t) * 2));
+  for (const Hand& h : hand) {
+    if (!h.active || !h.held) continue;
+    if (h.kind == K_TUFT) drawTuft(h.p + V3{0, .006f, 0}, normq(fromTo({0, 1, 0}, norm(V3{0, 1, 0} + h.fwd * .3f))), h.g, .030f, home ? home->temp : 0);
+    if (h.kind == K_TIME) {  // la manopola del tempo
+      const V3 c = h.p + h.fwd * .02f, n = norm(head - c), rt = norm(cross({0, 1, 0}, n)), up = cross(n, rt); const V3 col = dial > 0 ? mix(ICE, WARM, dial) : mix(ICE, VIOLET, -dial); const float r = .062f;
+      for (int i = -12; i <= 12; i++) { const float a = PI * .5f - i * .165f, q = r * (i % 4 ? 1.10f : 1.18f); const V3 e = rt * std::cos(a) + up * std::sin(a); const bool on = dial > 0 ? i >= 0 && i <= dial * 12 : i <= 0 && i >= dial * 12; line(c + e * r, c + e * q, on ? .0022f : .0010f, on ? col : ICE, on ? 1.f : .4f); }
+      const float a = PI * .5f - dial * 12 * .165f; const V3 e = rt * std::cos(a) + up * std::sin(a); point(c + e * (r * .94f), .012f, col, 1);
+      label(timeK < .02f ? "FERMO" : timeK < .95f ? "LENTO" : "X" + std::to_string((int)(timeK + .5f)), c + up * (r + .030f), .016f, col, 1);
+    }
   }
-  gallery = gal;
-  milestones = h.milestones; complete = h.complete != 0; tutorial = h.tutorial; worlds = h.worlds; hintMeteor = h.hint;
-  if (complete) { rocketPhase = 6; rocketVillage = 0; if (villages.empty()) rocketPhase = 0; }
-  return true;
 }

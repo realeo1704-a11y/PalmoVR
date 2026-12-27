@@ -6,18 +6,35 @@
 
 #include "vmath.h"
 
-enum MeshId { M_CONIFER, M_ROUND, M_PALM, M_HOUSE, M_LIGHTHOUSE, M_BOAT, M_WHALE, M_BALLOON, M_ROCKET, M_BALL, M_ROCK, MESH_COUNT };
+enum MeshId { M_CONIFER, M_ROUND, M_PALM, M_HOUSE, M_LIGHTHOUSE, M_BOAT, M_WHALE, M_BALLOON, M_ROCKET, M_BALL, M_ROCK,
+              M_CACTUS, M_MUSH, M_CRYST, M_SPIRA, M_GIANT, M_BLOOM, M_PUFF, M_STICK, MESH_COUNT };
 
 struct GPoint { V3 p; float size; float r, g, b, a; };                 // alone luminoso
 struct GLine { V3 p0; float w0; V3 p1; float w1; float r, g, b, a; };     // segmento luminoso
-// Istanza di mesh: matrice 3x4 per righe, tinta, extra (x = emissione, y = morbidezza, z = desaturazione, w = libero).
+// Istanza di mesh: matrice 3x4 per righe, tinta, extra (x = emissione, y = morbidezza, z = desaturazione, w = 1..3 nuvola, -1 oggetto in mano).
 struct Inst { float m[12]; float c[4]; float e[4]; };
 
+enum DiscStyle { D_PORTAL, D_RINGS, D_VORTEX };
+struct Disc { V3 p; float r; V3 n; float style; V3 a; float open; V3 b; float seed; bool soft() const { return style != D_PORTAL; } };
+
 struct Palette { V3 soil, rock, grass, lush, deep, shallow, atmo; };
+
+// Tutto cio' che da' un aspetto a un mondo, oltre alla forma delle terre.
+struct PlanetSkin {
+  Palette pal;
+  float temp = 0, snow = 0, life = 0, tideAmp = 0;
+  V3 glow{.2f, .8f, .7f}, tide{0, 1, 0}, cov[2];  // tide in coordinate pianeta, cov in coordinate mondo
+  float covK[2] = {0, 0};
+};
+constexpr int MINI_SLOTS = 40;
+// Un mondo piccolo della galassia: stessa pelle, terre a 2562 punti (i primi dell'icosfera grande).
+struct Mini { int slot; V3 C; float R; M4 model; PlanetSkin skin; const float* geo; const uint8_t* dyn; bool *newGeo, *newDyn; };  // restano veri finche' il renderer non li ha caricati davvero
 
 struct DrawList {
   std::vector<GPoint> pts;
   std::vector<GLine> lines;
+  std::vector<Mini> minis;
+  std::vector<Disc> discs;
   std::vector<Inst> world[MESH_COUNT];   // coordinate mondo, rifatte ogni frame
   std::vector<Inst> planet[MESH_COUNT];  // coordinate pianeta, caricate solo se planetDirty
   bool planetDirty = true;
@@ -29,8 +46,10 @@ struct DrawList {
   float sunK = 1;  // distanza (m) alla quale il sole ha intensita' 1
   V3 clouds[3];
   float cloudR[3] = {0, 0, 0};
-  Palette pal;
-  float time = 0, room = 0, flash = 0, life = 0;
+  PlanetSkin skin;      // il mondo in mano
+  bool showMain = true;
+  V3 starCol{1, 1, 1};
+  float time = 0, room = 0, flash = 0;
   const float* geo = nullptr;    // NV * (nx,ny,nz,h)
   bool geoDirty = false;
   const uint8_t* dyn = nullptr;  // NV * (vita, umidita', bruciato, luci)

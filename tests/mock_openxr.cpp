@@ -211,30 +211,43 @@ static void setGrip(int s, V3 grab, float g) {
 }
 
 static bool finished = false;
-// Un copione di 900 frame (10 s): nuvola, stanza, mani nude, menu di sistema, ricentraggio, uscita.
+static V3 lastGrip;
+// Un copione di 1000 frame: ingresso dal portale, nuvola, pulsanti nel palmo, mani nude, menu di sistema, ricentraggio, galassia, uscita.
 static bool step() {
   if (finished) return false;
   const int f = frameNo;
   headPose.orientation = {-.13f, 0, 0, .9915f};
-  headPose.position = {f > 600 ? .5f : 0.f, 0, 0};
-  V3 c = game.toWorld(game.cloud[0].p);
-  setGrip(0, {-.24f, -.16f, -.30f}, 0);
-  if (f < 60) setGrip(1, mix(V3{.3f, -.2f, -.2f}, c, sat(f / 50.f)), 0);
-  else if (f < 100) setGrip(1, c, f > 70 ? 1.f : 0.f);
-  else if (f < 300) setGrip(1, mix(c, game.toWorld({.2f, 1.5f, .6f}), .1f), 1);
-  else setGrip(1, {.24f, -.16f, -.30f}, 0);
-  if (f == 290 && !(game.hand[1].kind == K_CLOUD && game.watered > .002f)) fail("il controller doveva tenere la nuvola e far piovere");
-  roomBtn = f >= 310 && f < 316;
-  if (f == 380 && !(game.wantRoom && passStarted && sawPassLayer && sawBlend)) fail("passthrough non attivo dopo il pulsante B");
-  if (f == 420) { controllers = false; extraEvents.push_back(1); }
-  if (f == 460 && !(handsUsed && game.hand[0].joints && game.hand[1].joints)) fail("mani nude non usate");
-  if (f == 520) { pending.push_back(XR_SESSION_STATE_VISIBLE); }
+  headPose.position = {f > 710 ? .5f : 0.f, 0, 0};
+  const V3 hp{headPose.position.x, 0, 0}, c = game.toWorld(game.cloud[0].p);
+  setGrip(0, hp + V3{-.24f, -.16f, -.30f}, 0);
+  if (f < 240) setGrip(1, mix(V3{.3f, -.2f, -.2f}, c, sat((f - 180) / 50.f)), 0);  // il mondo sta entrando dal portale
+  else if (f < 270) setGrip(1, c, f > 250 ? 1.f : 0.f);
+  else if (f < 335) setGrip(1, mix(c, game.toWorld({.2f, 1.5f, .6f}), .1f), 1);
+  else setGrip(1, hp + V3{.30f, -.30f, -.20f}, 0);
+  // Preme il pulsante "id" del palmo con la punta dell'indice destro.
+  auto touch = [&](int id, int from) { if (f < from || f >= from + 24) return; for (const Btn& b : game.btns) if (b.id == id) { const float back = .08f * std::fabs(1 - (f - from) / 12.f); const V3 want = b.p + norm(hp - b.p) * back; static V3 tip; if (f == from) tip = {}; Q q = axisAngle({1, 0, 0}, 1.1f); const V3 cur = game.hand[1].j[J_INDEX + 4]; tip = f == from ? game.hand[1].p : V3{grip[1].position.x, grip[1].position.y, grip[1].position.z}; (void)tip; const V3 off = cur - lastGrip; const V3 p = want - off; grip[1].position = {p.x, p.y, p.z}; grip[1].orientation = {q.x, q.y, q.z, q.w}; trig[1] = sqz[1] = 0; } };
+  if (f == 245 && !(game.wantRoom && passStarted && sawPassLayer && sawBlend)) fail("si doveva cominciare nella stanza vera");
+  if (f == 330 && std::fabs(game.R() - .15f) > .004f) fail("il mondo doveva essere entrato dal portale");
+  if (f == 330 && !(game.hand[1].kind == K_CLOUD && game.watered > .002f)) fail("il controller doveva tenere la nuvola e far piovere");
+  roomBtn = (f >= 340 && f < 346) || (f >= 756 && f < 762);  // un pulsante qualsiasi apre il menu del palmo
+  if (f == 365 && game.btns.size() < 4) fail("i pulsanti del palmo non sono comparsi");
+  touch(B_ROOM, 370);
+  if (f == 575 && (game.wantRoom || passStarted)) fail("il pulsante COSMO doveva spegnere le telecamere");
+  if (f == 530) { controllers = false; extraEvents.push_back(1); }
+  if (f == 570 && !(handsUsed && game.hand[0].joints && game.hand[1].joints)) fail("mani nude non usate");
+  if (f == 630) pending.push_back(XR_SESSION_STATE_VISIBLE);
   static float tPause = 0;
-  if (f == 530) tPause = game.time;
-  if (f == 560) { if (game.time != tPause) fail("il gioco doveva essere in pausa"); pending.push_back(XR_SESSION_STATE_FOCUSED); }
-  if (f == 610) extraEvents.push_back(2);
-  if (f == 640 && std::fabs(game.planetPos.x - .5f) > .05f) fail("ricentraggio");
-  if (f == 700) pending.push_back(XR_SESSION_STATE_VISIBLE), pending.push_back(XR_SESSION_STATE_SYNCHRONIZED), pending.push_back(XR_SESSION_STATE_STOPPING);
+  if (f == 640) tPause = game.time;
+  if (f == 670) { if (game.time != tPause) fail("il gioco doveva essere in pausa"); pending.push_back(XR_SESSION_STATE_FOCUSED); }
+  if (f == 720) extraEvents.push_back(2);
+  if (f == 750 && std::fabs(game.planetPos.x - .5f) > .05f) fail("ricentraggio");
+  if (f == 752) { controllers = true; extraEvents.push_back(1); }
+  touch(B_ROOM, 782);
+  if (f == 830 && !(game.wantRoom && passStarted)) fail("il pulsante STANZA doveva riaccendere le telecamere");
+  if (f == 835) { game.press(B_GALAXY); for (int i = 0; i < 6; i++) { Genes g; g.pal = i % 4; g.flora = i % 4; g.ring = i & 1; Body b; b.r = .04f; b.m = .03f; b.w = game.makeWorld(100u + i, g, .6f); b.p = game.galC + V3{.18f * (i - 2.5f), 0, .3f * (i & 1 ? 1.f : -1.f)}; const uint32_t id = game.addBody(b); game.circularize(*game.body(id), 1); } }
+  if (f == 930 && (game.level != GALAXY || game.draw.minis.size() < 7)) fail("la galassia doveva avere sette mondi");
+  if (f == 960) pending.push_back(XR_SESSION_STATE_VISIBLE), pending.push_back(XR_SESSION_STATE_SYNCHRONIZED), pending.push_back(XR_SESSION_STATE_STOPPING);
+  lastGrip = {grip[1].position.x, grip[1].position.y, grip[1].position.z};
   if (!xrPoll(game)) {
     finished = true;
     if (begun) fail("sessione non terminata");
@@ -247,7 +260,7 @@ static bool step() {
   }
   if (xrRunning()) xrFrame(game);
   frameNo++;
-  if (frameNo > 900) { fail("l'app non e' uscita"); finished = true; return false; }
+  if (frameNo > 1050) { fail("l'app non e' uscita"); finished = true; return false; }
   return true;
 }
 

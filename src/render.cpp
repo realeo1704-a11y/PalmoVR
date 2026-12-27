@@ -7,25 +7,34 @@
 #include <map>
 #include <string>
 
+#include "builder.h"
+
 // ---------------------------------------------------------------- shader
 
-#define GLSL_HEAD "#version 300 es\nprecision highp float;\n"
+// ss() e' smoothstep che accetta anche i bordi rovesciati: la specifica GLSL non lo garantisce per quello di serie.
+#define GLSL_HEAD "#version 300 es\nprecision highp float;\nfloat ss(float a, float b, float x){ float t = clamp((x - a) / (b - a), 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }\n"
 
 static const char* LIGHT_GLSL = R"(
 uniform vec3 u_eye, u_sun, u_C, u_atmo;
 uniform float u_R, u_sunK, u_time, u_room, u_flash;
 uniform vec4 u_cloud[3];
+uniform vec3 u_star, u_glow;          // colore della stella, luce propria del bosco
+uniform float u_temp, u_snow;         // clima del mondo (0 temperato), neve appena caduta
+uniform vec4 u_tide, u_cov[2];        // marea: verso della luna e ampiezza; mani che fanno buio
+// Temperatura in un punto: piu' freddo ai poli e in quota. Identica a localTemp() in game.h.
+float climate(vec3 p, float h){ return u_temp + 0.18 - 0.55 * p.y * p.y - 0.5 * max(0.0, h); }
+float coverAt(vec3 n){ return max(u_cov[0].w * ss(0.05, 0.70, dot(n, u_cov[0].xyz)), u_cov[1].w * ss(0.05, 0.70, dot(n, u_cov[1].xyz))); }
 // Ombra del pianeta su un punto qualunque del sistema.
 float planetShadow(vec3 p, vec3 L){
   vec3 oc = u_C - p; float t = dot(oc, L);
   if (t <= 0.0) return 1.0;
-  return smoothstep(u_R * 0.90, u_R * 1.05, length(oc - L * t));
+  return ss(u_R * 0.90, u_R * 1.05, length(oc - L * t));
 }
 float cloudShadow(vec3 p, vec3 L){
   float s = 1.0;
   for (int i = 0; i < 3; i++) {
     vec3 oc = u_cloud[i].xyz - p; float t = dot(oc, L);
-    if (t > 0.0 && u_cloud[i].w > 0.0) s *= 1.0 - 0.6 * (1.0 - smoothstep(u_cloud[i].w * 0.35, u_cloud[i].w * 1.15, length(oc - L * t)));
+    if (t > 0.0 && u_cloud[i].w > 0.0) s *= 1.0 - 0.6 * (1.0 - ss(u_cloud[i].w * 0.35, u_cloud[i].w * 1.15, length(oc - L * t)));
   }
   return s;
 }
@@ -33,17 +42,18 @@ vec3 ambient(vec3 N){
   vec3 cosmo = mix(vec3(0.030, 0.030, 0.070), vec3(0.075, 0.095, 0.180), N.y * 0.5 + 0.5);
   return mix(cosmo, vec3(0.20, 0.20, 0.22), u_room);
 }
-const vec3 SUNCOL = vec3(1.55, 1.36, 1.10);
+#define SUNCOL (vec3(1.55, 1.36, 1.10) * u_star)
 vec3 tone(vec3 c){ c += vec3(1.0, 0.93, 0.85) * u_flash; return 1.0 - exp(-c * 1.35); }
 )";
 
 static const char* PLANET_VS = R"(
+uniform vec4 u_tide;
 layout(location=0) in vec4 a_nh;
 layout(location=1) in vec4 a_dyn;
 uniform mat4 u_vp, u_model;
 out vec3 v_w, v_n, v_p; out vec4 v_d; out float v_h;
 void main(){
-  float h = a_nh.w;
+  float c = dot(a_nh.xyz, u_tide.xyz), h = a_nh.w - u_tide.w * (1.5 * c * c - 0.5) * (1.0 - ss(0.05, 0.25, abs(a_nh.w)));  // la marea sposta la riva
   float r = 1.0 + (h > 0.0 ? 0.010 * min(1.0, h * 25.0) + 0.15 * pow(h, 1.35) : 0.0);
   vec4 w = u_model * vec4(a_nh.xyz * r, 1.0);
   v_w = w.xyz; v_n = normalize(mat3(u_model) * a_nh.xyz); v_p = a_nh.xyz; v_d = a_dyn; v_h = h;
@@ -59,10 +69,10 @@ out vec4 o;
 float hash(vec3 p){ return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
 void main(){
   vec3 V = normalize(u_eye - v_w), L = u_sun - v_w; float d = length(L); L /= d;
-  float up = dot(v_n, L);
-  float shade = planetShadow(v_w + v_n * u_R * 0.01, L) * cloudShadow(v_w, L);
+  float up = dot(v_n, L), cov = coverAt(v_n);
+  float shade = planetShadow(v_w + v_n * u_R * 0.01, L) * cloudShadow(v_w, L) * (1.0 - 0.95 * cov);
   float att = clamp(u_sunK * u_sunK / (d * d), 0.0, 1.9);
-  float night = 1.0 - smoothstep(-0.12, 0.16, up);
+  float night = 1.0 - ss(-0.12, 0.16, up);
   float life = v_d.x, moist = v_d.y, burn = v_d.z, glow = v_d.w;
   vec3 col;
   if (v_h > 0.0) {
@@ -71,37 +81,54 @@ void main(){
     N = normalize(mix(N, v_n, 0.35));
     float g = hash(floor(v_p * 46.0));
     float hh = v_h + (g - 0.5) * 0.05;
-    vec3 base = mix(u_soil, u_rock, smoothstep(0.22, 0.55, hh));
-    base = mix(base, u_soil * vec3(1.18, 1.10, 0.92), 1.0 - smoothstep(0.015, 0.05, v_h));
+    vec3 base = mix(u_soil, u_rock, ss(0.22, 0.55, hh));
+    base = mix(base, u_soil * vec3(1.18, 1.10, 0.92), 1.0 - ss(0.015, 0.05, v_h));
     base *= mix(1.0, 0.58, moist * (1.0 - life));
-    vec3 green = mix(u_grass, u_lush, smoothstep(0.35, 0.95, life + (g - 0.5) * 0.35));
-    float cover = smoothstep(0.06, 0.42, life + (g - 0.5) * 0.12) * (1.0 - smoothstep(0.50, 0.72, hh));
-    base = mix(base, green, cover);
-    base = mix(base, vec3(0.86, 0.90, 0.97), smoothstep(0.62, 0.74, hh) * (0.35 + 0.65 * moist));
+    float T = climate(v_p, v_h) + (vn(v_p * 9.0) - 0.5) * 0.16;
+    base = mix(base, u_soil * vec3(1.42, 1.16, 0.74), ss(0.34, 0.62, T) * (1.0 - 0.6 * life));                 // sabbia
+    vec3 green = mix(u_grass, u_lush, ss(0.35, 0.95, life + (g - 0.5) * 0.35));
+    green = mix(green, u_lush * vec3(0.72, 0.95, 1.05), ss(-0.05, -0.30, T) * 0.7);                           // taiga
+    green = mix(green, mix(u_lush, u_grass, 0.25) * vec3(0.80, 1.22, 0.72), ss(0.18, 0.34, T) * 0.8);          // giungla
+    float cover = ss(0.06, 0.42, life + (g - 0.5) * 0.12) * (1.0 - ss(0.50, 0.72, hh));
+    base = mix(base, green, cover * (1.0 - 0.45 * ss(0.50, 0.75, T)));
+    float white = max(ss(-0.36, -0.52, T), u_snow * ss(0.30, 0.62, vn(v_p * 7.0) + u_snow * 0.42));
+    base = mix(base, vec3(0.84, 0.90, 0.98), white * 0.93);
+    base = mix(base, vec3(0.86, 0.90, 0.97), ss(0.62, 0.74, hh) * (0.35 + 0.65 * moist));
     base = mix(base, vec3(0.045, 0.030, 0.028), burn * 0.92);
     base *= 0.93 + 0.14 * g;
-    float dif = max(0.0, dot(N, L) * 0.85 + 0.15) * smoothstep(-0.10, 0.12, up);
-    col = base * (SUNCOL * dif * shade * att + ambient(N));
-    col += vec3(1.0, 0.28, 0.05) * burn * burn * smoothstep(0.55, 1.0, g) * (0.7 + 0.3 * sin(u_time * 5.0 + g * 40.0));
+    float dif = max(0.0, dot(N, L) * 0.85 + 0.15) * ss(-0.10, 0.12, up);
+    col = base * (SUNCOL * dif * shade * att + ambient(N) * (1.0 - 0.7 * cov));
+    float lava = ss(0.80, 1.15, T) * ss(0.10, 0.0, abs(vn(v_p * 7.0 + 3.0) - 0.5));
+    col = mix(col, col * 0.35, ss(0.80, 1.15, T)) + vec3(1.6, 0.42, 0.06) * lava * (1.1 + 0.4 * sin(u_time * 1.7 + g * 9.0));
+    float dark = max(night * 0.09, cov);                                                                             // il bosco si accende quando fa buio
+    col += u_glow * life * dark * (0.16 + 1.5 * ss(0.50, 0.78, vn(v_p * 19.0)) + 2.6 * step(0.955, hash(floor(v_p * 74.0))) * (0.6 + 0.4 * sin(u_time * 2.0 + g * 30.0)));
+    float moonlit = ss(0.55, 0.90, dot(v_p, u_tide.xyz)) * step(0.004, u_tide.w);                                // fiori che si aprono solo sotto la luna
+    col += vec3(0.75, 0.90, 1.35) * life * moonlit * max(night, cov) * step(0.955, hash(floor(v_p * 95.0) + 5.0)) * 1.1;
+    col += vec3(1.0, 0.28, 0.05) * burn * burn * ss(0.55, 1.0, g) * (0.7 + 0.3 * sin(u_time * 5.0 + g * 40.0));
     col += vec3(1.0, 0.62, 0.22) * glow * night * 0.55;
   } else {
     vec3 q = v_p * 26.0; float t = u_time * 0.9;
     vec3 w = vec3(sin(q.y * 1.3 + t) + sin(q.z * 2.1 - t * 1.3), sin(q.z * 1.1 - t * 0.8) + sin(q.x * 1.9 + t), sin(q.x * 1.4 + t * 1.1) + sin(q.y * 2.3 - t));
     vec3 N = normalize(v_n + mat3(u_model) * w / u_R * 0.013);
-    float depth = smoothstep(0.0, 0.42, -v_h);
+    float depth = ss(0.0, 0.42, -v_h);
     vec3 base = mix(u_shallow, u_deep, depth);
     base = mix(vec3(dot(base, vec3(0.33))) * vec3(0.80, 0.86, 0.95), base, 0.45 + 0.55 * u_life);
-    float dif = max(0.0, dot(N, L) * 0.8 + 0.2) * smoothstep(-0.12, 0.12, up);
+    float dif = max(0.0, dot(N, L) * 0.8 + 0.2) * ss(-0.12, 0.12, up);
     float fres = pow(1.0 - max(0.0, dot(N, V)), 4.0);
     vec3 H = normalize(L + V);
     float nh = max(0.0, dot(N, H));
     float glint = step(0.93, hash(floor(v_p * 60.0) + floor(u_time * 3.0 + hash(floor(v_p * 60.0)) * 7.0))) * pow(nh, 40.0);
     float spec = pow(nh, 420.0) * 1.5 + pow(nh, 50.0) * 0.16 + glint * 0.32;
-    col = base * (SUNCOL * dif * shade * att + ambient(N) * 1.2);
-    col += SUNCOL * spec * shade * min(att, 1.3) * smoothstep(-0.05, 0.1, up);
+    float T = climate(v_p, 0.0) + (vn(v_p * 8.0) - 0.5) * 0.22, ice = max(ss(-0.34, -0.50, T), u_snow * 0.5 * ss(0.45, 0.6, vn(v_p * 6.0)));
+    base = mix(base, u_soil * vec3(0.75, 0.50, 0.36), ss(0.95, 1.25, T));                                      // mare evaporato
+    base = mix(base, vec3(0.62, 0.78, 0.90) * (0.86 + 0.2 * vn(v_p * 24.0)) * (1.0 - 0.45 * ss(0.05, 0.0, abs(vn(v_p * 11.0) - 0.5))), ice);
+    spec *= 1.0 - 0.8 * ice;
+    col = base * (SUNCOL * dif * shade * att + ambient(N) * 1.2 * (1.0 - 0.6 * cov));
+    col += u_glow * u_life * max(night * 0.06, cov) * ss(0.62, 0.86, vn(v_p * 13.0 + vec3(0.0, u_time * 0.05, 0.0))) * (1.0 - depth) * 0.9;  // plancton
+    col += SUNCOL * spec * shade * min(att, 1.3) * ss(-0.05, 0.1, up);
     col += u_atmo * fres * (0.05 + 0.35 * dif * shade);
-    float foam = smoothstep(0.80, 1.0, sin(v_h * 95.0 + u_time * 1.4 + hash(floor(v_p * 14.0)) * 2.0)) * (1.0 - smoothstep(0.0, 0.10, -v_h));
-    foam = max(foam * 0.55, 1.0 - smoothstep(0.0, 0.012, -v_h));
+    float foam = ss(0.80, 1.0, sin(v_h * 95.0 + u_time * 1.4 + hash(floor(v_p * 14.0)) * 2.0)) * (1.0 - ss(0.0, 0.10, -v_h));
+    foam = max(foam * 0.55, 1.0 - ss(0.0, 0.012, -v_h)) * (1.0 - ice);
     col = mix(col, vec3(0.9) * (SUNCOL * dif * shade * att * 0.75 + ambient(N)), foam * 0.65);
     col += vec3(1.0, 0.62, 0.22) * glow * night * 0.30;
   }
@@ -127,22 +154,34 @@ void main(){
 
 static const char* LIT_FS = R"(
 in vec3 v_w, v_n, v_c, v_l; in vec4 v_e; in float v_win;
-out vec4 o;
+uniform float u_flora; out vec4 o;
 void main(){
+  vec4 E = u_flora > 0.5 ? vec4(0.0) : v_e;  // per le piante quei numeri sono la posizione sul mondo
   vec3 N = normalize(v_n), V = normalize(u_eye - v_w), L = u_sun - v_w; float d = length(L); L /= max(d, 1e-4);
-  if (v_e.w > 0.5) { vec4 cl = u_cloud[int(v_e.w + 0.5) - 1]; vec3 o = (v_w - cl.xyz) / cl.w; N = normalize(N * 0.75 + o * 1.25); }
+  if (E.w > 0.5 && u_flora < 0.5) { vec4 cl = u_cloud[int(E.w + 0.5) - 1]; vec3 o = (v_w - cl.xyz) / cl.w; N = normalize(N * 0.75 + o * 1.25); }
   float s = planetShadow(v_w, L), att = clamp(u_sunK * u_sunK / (d * d), 0.0, 1.7);
-  float wrap = mix(0.18, 0.75, v_e.y);
+  float wrap = mix(0.18, 0.75, E.y);
   float dif = max(0.0, (dot(N, L) + wrap) / (1.0 + wrap));
-  vec3 base = mix(v_c, vec3(dot(v_c, vec3(0.33))), v_e.z);
-  vec3 col = base * (SUNCOL * dif * s * att + ambient(N) * (1.0 + v_e.y * 1.6));
+  vec3 base = mix(v_c, vec3(dot(v_c, vec3(0.33))), E.z), G = vec3(0.0);
+  if (u_flora > 0.5) {  // piante del mondo in mano: neve sulle chiome, luce propria al buio
+    vec3 n = normalize(v_w - u_C), p = v_e.xyz; float cov = coverAt(n), nt = 1.0 - ss(-0.12, 0.16, dot(n, L));
+    base = mix(base, vec3(0.86, 0.92, 1.0), max(ss(-0.30, -0.46, climate(normalize(p), 0.1)), u_snow * 0.8) * ss(0.1, 0.6, dot(N, n)));
+    s *= 1.0 - 0.95 * cov; G = u_glow * max(nt * 0.05, cov) * (0.25 + 0.9 * clamp(v_l.y, 0.0, 1.2)) * (1.0 - v_win);
+  }
+  vec3 col = base * (SUNCOL * dif * s * att + ambient(N) * (1.0 + E.y * 1.6));
+  if (E.w < -0.5 && u_flora < 0.5) {  // cose tenute tra le dita: una lampada morbida le segue ovunque
+    vec3 K = normalize(vec3(0.35, 0.90, 0.45));
+    float k = max(0.0, dot(N, K) * 0.7 + 0.3), sp = pow(max(0.0, dot(N, normalize(K + V))), 40.0);
+    col = base * (SUNCOL * (k * 0.62 + dif * min(att, 0.5) * 0.5) + vec3(0.15, 0.15, 0.20)) + vec3(0.22) * sp;
+  }
   float rim = pow(1.0 - max(0.0, dot(N, V)), 3.0);
-  col += rim * mix(vec3(0.02, 0.025, 0.05), u_atmo * 0.16 * (0.25 + s), v_e.y);
-  float night = 1.0 - s * smoothstep(-0.1, 0.25, dot(normalize(v_w - u_C), L));
+  col += rim * mix(vec3(0.02, 0.025, 0.05), u_atmo * 0.16 * (0.25 + s), E.y);
+  float night = 1.0 - s * ss(-0.1, 0.25, dot(normalize(v_w - u_C), L));
   col = mix(col, mix(vec3(0.05, 0.06, 0.09), vec3(1.7, 0.82, 0.22), night), v_win);
-  if (v_e.x > 0.0) {
+  col += G;
+  if (E.x > 0.0 && u_flora < 0.5) {
     float n = sin(v_l.x * 7.0 + u_time * 1.3) * sin(v_l.y * 8.0 - u_time) * sin(v_l.z * 6.0 + u_time * 0.7);
-    col = mix(col, v_c * (0.85 + 0.25 * n + 0.5 * (1.0 - rim)) * v_e.x, min(1.0, v_e.x));
+    col = mix(col, v_c * (0.85 + 0.25 * n + 0.5 * (1.0 - rim)) * E.x, min(1.0, E.x));
   }
   o = vec4(tone(col), 1.0);
 })";
@@ -163,22 +202,70 @@ void main(){
   float x = (u_shell - b) / (u_shell - u_R);
   float dens = inside > 0.5 ? pow(b / u_R, 7.0) * 0.52 : 0.52 * pow(clamp(x, 0.0, 1.0), 2.0);
   vec3 N = normalize(p - u_C), L = normalize(u_sun - p);
-  float sunl = smoothstep(-0.35, 0.55, dot(N, L));
-  vec3 c = mix(u_atmo, vec3(1.0, 0.45, 0.20), (1.0 - smoothstep(0.0, 0.45, abs(dot(N, L)))) * 0.45);
+  float sunl = ss(-0.35, 0.55, dot(N, L));
+  vec3 c = mix(u_atmo, vec3(1.0, 0.45, 0.20), (1.0 - ss(0.0, 0.45, abs(dot(N, L)))) * 0.45);
   float k = dens * (sunl * 0.95 + 0.05) * (0.40 + 0.60 * u_life);
   o = vec4(c * k, k * 0.35 * u_room);
+})";
+
+static const char* NOISE_GLSL = R"(
+float h3(vec3 p){ p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }
+float vn(vec3 p){ vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(h3(i), h3(i + vec3(1,0,0)), f.x), mix(h3(i + vec3(0,1,0)), h3(i + vec3(1,1,0)), f.x), f.y),
+             mix(mix(h3(i + vec3(0,0,1)), h3(i + vec3(1,0,1)), f.x), mix(h3(i + vec3(0,1,1)), h3(i + vec3(1,1,1)), f.x), f.y), f.z); }
+)";
+
+// Dischi: finestre sul cosmo aperte nella stanza, anelli di polvere, vortici.
+static const char* DISC_VS = R"(
+layout(location=0) in vec2 a_q; layout(location=1) in vec4 i_c; layout(location=2) in vec4 i_n; layout(location=3) in vec4 i_a; layout(location=4) in vec4 i_b;
+uniform mat4 u_vp; out vec2 v_q; out vec3 v_w; flat out vec4 v_n, v_a, v_b, v_o;
+void main(){
+  vec3 n = normalize(i_n.xyz), t = normalize(cross(abs(n.y) < 0.9 ? vec3(0,1,0) : vec3(1,0,0), n)), b = cross(n, t);
+  v_q = a_q; v_n = vec4(n, i_n.w); v_a = i_a; v_b = i_b; v_o = i_c; v_w = i_c.xyz + (t * a_q.x + b * a_q.y) * i_c.w; gl_Position = u_vp * vec4(v_w, 1.0);
+})";
+
+static const char* DISC_FS = R"(
+in vec2 v_q; in vec3 v_w; flat in vec4 v_n, v_a, v_b, v_o;   // n.w = stile, a = colore + apertura, b = colore 2 + seme
+uniform samplerCube u_sky; out vec4 o;
+vec3 space(vec3 D){
+  vec3 c = texture(u_sky, D).rgb * 5.0 + vec3(0.004, 0.005, 0.016);
+  for (int i = 0; i < 2; i++) { vec3 g = D * (i == 0 ? 42.0 : 85.0), k = floor(g); float h = h3(k + 7.0); vec3 f = fract(g) - 0.5 - (vec3(h3(k + 1.0), h3(k + 2.0), h3(k + 3.0)) - 0.5) * 0.6;
+    if (h > 0.90) c += mix(vec3(0.7, 0.85, 1.0), vec3(1.0, 0.85, 0.6), h3(k + 5.0)) * ss(0.20, 0.0, length(f)) * (h - 0.88) * 9.0 * (0.7 + 0.3 * sin(u_time * 2.0 + h * 90.0)); }
+  return c;
+}
+void main(){
+  float r = length(v_q), a = atan(v_q.y, v_q.x); int st = int(v_n.w + 0.5); vec3 E = v_w - u_eye, D = normalize(E); vec2 dir = v_q / max(r, 1e-4);
+  if (st == 0) {        // portale
+    float w = 0.90 * v_a.w + 0.022 * sin(a * 5.0 + u_time * 2.3) + 0.016 * sin(a * 9.0 - u_time * 3.1 + v_b.w);
+    if (r > w) discard;
+    float x = r / max(w, 1e-3), sw = vn(vec3(dir * 2.2, x * 3.5 - u_time * 0.9 + v_b.w)), arms = pow(vn(vec3(dir * 1.7 + 4.0, log(x + 0.05) * 2.2 + u_time * 0.55)), 2.0);
+    vec3 c = space(D); c += v_b.rgb * arms * ss(0.15, 0.95, x) * 0.55; c += v_a.rgb * (pow(x, 7.0) * (0.8 + 0.9 * sw) + pow(x, 40.0) * 2.0);
+    o = vec4(tone(c), 1.0);
+  } else if (st == 1) { // anelli di polvere attorno a un pianeta
+    if (r > 0.99 || r < 0.56) discard;
+    float x = (r - 0.56) / 0.43, bnd = 0.35 + 0.65 * vn(vec3(r * 46.0, v_b.w, 0.0)); bnd *= ss(0.0, 0.08, x) * ss(1.0, 0.88, x) * (1.0 - 0.85 * ss(0.035, 0.0, abs(x - 0.62)));
+    vec3 L = normalize(u_sun - v_w), oc = v_o.xyz - v_w; float t = dot(oc, L), sh = t > 0.0 ? ss(0.42, 0.50, length(oc - L * t) / v_o.w) : 1.0; float att = clamp(u_sunK * u_sunK / dot(u_sun - v_w, u_sun - v_w), 0.25, 1.4);
+    vec3 c = mix(v_a.rgb, v_b.rgb, vn(vec3(r * 21.0, 3.0, v_b.w))) * (0.16 + 1.15 * sh * att); float al = bnd * v_a.w; o = vec4(tone(c) * al, al);
+  } else {              // disco di accrescimento
+    if (r > 0.99 || r < 0.20) discard;
+    // Il centro gira piu' in fretta del bordo: due disegni sfasati si danno il cambio prima di attorcigliarsi troppo.
+    float x = (r - 0.20) / 0.79, f = 0.0;
+    for (int i = 0; i < 2; i++) { float ph = fract(u_time / 5.0 + 0.5 * float(i)), sp = ph * 7.5 / (0.30 + r) + float(i) * 2.0;
+      f += (vn(vec3(cos(a + sp) * 3.0, sin(a + sp) * 3.0, r * 9.0)) * 0.7 + vn(vec3(cos(a + sp * 1.2) * 7.0, sin(a + sp * 1.2) * 7.0, r * 15.0)) * 0.3) * (1.0 - abs(2.0 * ph - 1.0)); }
+    float k = ss(0.0, 0.07, x) * pow(1.0 - x, 1.7) * (0.35 + 1.3 * f) * v_a.w; vec3 c = mix(vec3(1.0, 0.95, 0.85), mix(v_a.rgb, v_b.rgb, x), ss(0.0, 0.30, x)) * k * 1.6; o = vec4(tone(c), min(1.0, k * 0.5));
+  }
 })";
 
 static const char* POINT_VS = R"(
 layout(location=0) in vec2 a_q; layout(location=1) in vec4 i_p; layout(location=2) in vec4 i_c;
 uniform mat4 u_vp; uniform vec3 u_right, u_up; uniform float u_gain;
-out vec2 v_q; out vec4 v_c;
-void main(){ v_q = a_q; v_c = i_c * u_gain; gl_Position = u_vp * vec4(i_p.xyz + (u_right * a_q.x + u_up * a_q.y) * i_p.w, 1.0); })";
+out vec2 v_q; out vec4 v_c; flat out float v_gas;   // misura negativa = sbuffo di gas, senza nucleo
+void main(){ v_q = a_q; v_c = i_c * u_gain; v_gas = step(i_p.w, 0.0); gl_Position = u_vp * vec4(i_p.xyz + (u_right * a_q.x + u_up * a_q.y) * abs(i_p.w), 1.0); })";
 
 static const char* POINT_FS = R"(
-in vec2 v_q; in vec4 v_c; out vec4 o;
+in vec2 v_q; in vec4 v_c; flat in float v_gas; out vec4 o;
 void main(){ float r2 = dot(v_q, v_q); if (r2 > 1.0) discard; float e = 1.0 - r2;
-  float g = e * e * 0.35 + exp(-r2 * 22.0); o = vec4(v_c.rgb * v_c.a * g, 0.0); })";
+  float g = v_gas > 0.5 ? e * e * 0.55 : e * e * e * 0.40 + exp(-r2 * 22.0); o = vec4(v_c.rgb * v_c.a * g, 0.0); })";
 
 static const char* LINE_VS = R"(
 layout(location=0) in vec2 a_q; layout(location=1) in vec4 i_a; layout(location=2) in vec4 i_b; layout(location=3) in vec4 i_c;
@@ -213,9 +300,9 @@ void main(){
   float n = fbm(d * 2.6 + w * 1.9), m = fbm(d * 3.4 - w * 1.4 + 9.0);
   float band = exp(-pow(dot(d, normalize(vec3(0.35, 0.86, -0.36))) * 2.1, 2.0));
   vec3 c = mix(vec3(0.0030, 0.0035, 0.0110), vec3(0.0100, 0.0070, 0.0260), d.y * 0.5 + 0.5);
-  c += vec3(0.046, 0.018, 0.084) * smoothstep(0.42, 0.80, n) * (0.18 + band);
-  c += vec3(0.012, 0.060, 0.090) * smoothstep(0.45, 0.82, m) * (0.20 + band * 0.9);
-  c += vec3(0.130, 0.050, 0.045) * pow(smoothstep(0.50, 0.86, n * 0.6 + m * 0.5), 2.0) * band;
+  c += vec3(0.046, 0.018, 0.084) * ss(0.42, 0.80, n) * (0.18 + band);
+  c += vec3(0.012, 0.060, 0.090) * ss(0.45, 0.82, m) * (0.20 + band * 0.9);
+  c += vec3(0.130, 0.050, 0.045) * pow(ss(0.50, 0.86, n * 0.6 + m * 0.5), 2.0) * band;
   o = vec4(c, 1.0);
 })";
 
@@ -271,7 +358,7 @@ Prog link(const char* vs, const char* fs, bool light) {
   Prog p;
   p.id = glCreateProgram();
   std::string head = GLSL_HEAD;
-  GLuint a = compile(GL_VERTEX_SHADER, head + vs), b = compile(GL_FRAGMENT_SHADER, head + (light ? LIGHT_GLSL : "") + fs);
+  GLuint a = compile(GL_VERTEX_SHADER, head + vs), b = compile(GL_FRAGMENT_SHADER, head + (light ? std::string(LIGHT_GLSL) + NOISE_GLSL : std::string()) + fs);
   glAttachShader(p.id, a);
   glAttachShader(p.id, b);
   glLinkProgram(p.id);
@@ -287,97 +374,20 @@ Prog link(const char* vs, const char* fs, bool light) {
   return p;
 }
 
-struct MV { V3 p, n; uint8_t c[4]; };
-
-struct Builder {
-  std::vector<MV> v;
-  M4 xf;          // trasformazione corrente
-  V3 col{1, 1, 1};
-  float mask = 0; // 0 colorabile, .5 fisso, 1 finestra
-  V3 T(V3 p) const { return {xf.m[0] * p.x + xf.m[4] * p.y + xf.m[8] * p.z + xf.m[12], xf.m[1] * p.x + xf.m[5] * p.y + xf.m[9] * p.z + xf.m[13], xf.m[2] * p.x + xf.m[6] * p.y + xf.m[10] * p.z + xf.m[14]}; }
-  void put(V3 p, V3 n) {
-    MV m{p, n, {}};
-    float c[4] = {col.x, col.y, col.z, mask};
-    for (int i = 0; i < 4; i++) m.c[i] = (uint8_t)(sat(c[i]) * 255.f + .5f);
-    v.push_back(m);
-  }
-  void tri(V3 a, V3 b, V3 c) { a = T(a); b = T(b); c = T(c); V3 n = norm(cross(b - a, c - a)); put(a, n); put(b, n); put(c, n); }
-  void quad(V3 a, V3 b, V3 c, V3 d) { tri(a, b, c); tri(a, c, d); }
-  void color(float r, float g, float b, float m = .5f) { col = lin(r, g, b); mask = m; }
-  // Tronco di cono lungo y; r1 = 0 -> cono.
-  void frustum(float r0, float r1, float y0, float y1, int n, bool cap = true) {
-    for (int i = 0; i < n; i++) {
-      float a = 2 * PI * i / n, b = 2 * PI * (i + 1) / n;
-      V3 p0{std::cos(a) * r0, y0, -std::sin(a) * r0}, p1{std::cos(b) * r0, y0, -std::sin(b) * r0};
-      V3 q0{std::cos(a) * r1, y1, -std::sin(a) * r1}, q1{std::cos(b) * r1, y1, -std::sin(b) * r1};
-      if (r1 > 0) quad(p0, p1, q1, q0); else tri(p0, p1, {0, y1, 0});
-      if (cap) { tri({0, y0, 0}, p1, p0); if (r1 > 0) tri({0, y1, 0}, q0, q1); }
-    }
-  }
-  void box(V3 a, V3 b) {
-    V3 p[8];
-    for (int i = 0; i < 8; i++) p[i] = {i & 1 ? b.x : a.x, i & 2 ? b.y : a.y, i & 4 ? b.z : a.z};
-    quad(p[4], p[5], p[7], p[6]); quad(p[1], p[0], p[2], p[3]); quad(p[5], p[1], p[3], p[7]);
-    quad(p[0], p[4], p[6], p[2]); quad(p[6], p[7], p[3], p[2]); quad(p[0], p[1], p[5], p[4]);
-  }
-  void ball(int sub, V3 c, V3 r, float jitter = 0, bool smoothN = false, uint32_t seed = 3) {
-    IcoMesh m = makeIco(sub);
-    Rng g(seed);
-    std::vector<float> k(m.v.size());
-    for (float& x : k) x = 1 + g.f(-jitter, jitter);
-    auto P = [&](uint32_t i) { return c + m.v[i] * r * k[i]; };
-    for (size_t i = 0; i < m.idx.size(); i += 3) {
-      uint32_t a = m.idx[i], b = m.idx[i + 1], d = m.idx[i + 2];
-      if (smoothN) { put(T(P(a)), m.v[a]); put(T(P(b)), m.v[b]); put(T(P(d)), m.v[d]); }
-      else tri(P(a), P(b), P(d));
-    }
-  }
-};
-
 struct Mesh { GLuint vbo = 0; GLsizei n = 0; };
 Mesh meshes[MESH_COUNT];
 GLuint planetVbo, planetDyn, planetIbo, quadVbo, ptsVbo, linesVbo, starsVbo, instVbo[2][MESH_COUNT], atmoVbo, atmoIbo, vao, skyTex;
 GLsizei planetIdx, atmoIdx, starsN;
 size_t planetVerts;
 size_t nPts, nLines, nInst[2][MESH_COUNT];
-Prog pPlanet, pLit, pAtmo, pPoint, pLine, pSky, pBake;
+Prog pPlanet, pLit, pAtmo, pPoint, pLine, pSky, pBake, pDisc;
+GLuint discVbo, miniIbo, miniGeo[MINI_SLOTS], miniDyn[MINI_SLOTS];
+GLsizei miniIdx;
+size_t nDiscs, nWindows, miniVerts;
 
 void buildMeshes() {
   Builder b[MESH_COUNT];
-  { Builder& m = b[M_CONIFER]; m.color(.42f, .30f, .22f); m.frustum(.09f, .07f, 0, .3f, 5, false);
-    m.color(.95f, .95f, .95f, 0); m.frustum(.42f, .10f, .22f, .62f, 7); m.color(1, 1, 1, 0); m.frustum(.33f, 0, .50f, 1.15f, 7); }
-  { Builder& m = b[M_ROUND]; m.color(.45f, .32f, .24f); m.frustum(.09f, .07f, 0, .45f, 5, false);
-    m.color(1, 1, 1, 0); m.ball(1, {0, .70f, 0}, {.40f, .36f, .40f}, .10f); }
-  { Builder& m = b[M_PALM]; m.color(.60f, .46f, .32f); m.frustum(.07f, .045f, 0, .85f, 5, false); m.color(1, 1, 1, 0);
-    for (int i = 0; i < 6; i++) { float a = 2 * PI * i / 6; V3 d{std::cos(a), 0, std::sin(a)}, s{-std::sin(a), 0, std::cos(a)}; V3 o{0, .85f, 0}, k = d * .32f + V3{0, .98f, 0}, t = d * .58f + V3{0, .74f, 0};
-      m.tri(o, k + s * .10f, k - s * .10f); m.tri(o, k - s * .10f, k + s * .10f); m.tri(k - s * .10f, k + s * .10f, t); m.tri(k + s * .10f, k - s * .10f, t); } }
-  { Builder& m = b[M_HOUSE]; m.color(.96f, .92f, .84f); m.box({-.34f, -.2f, -.28f}, {.34f, .42f, .28f});
-    m.color(1, 1, 1, 0);
-    V3 A{-.42f, .40f, -.36f}, B{.42f, .40f, -.36f}, C{.42f, .40f, .36f}, D{-.42f, .40f, .36f}, E{-.42f, .78f, 0}, F{.42f, .78f, 0};
-    m.quad(D, C, F, E); m.quad(B, A, E, F); m.tri(A, D, E); m.tri(C, B, F); m.quad(A, B, C, D);
-    m.color(1, .8f, .4f, 1);
-    for (float s : {-1.f, 1.f}) for (float x : {-.17f, .17f}) { float z = s * .285f; V3 p{x - .07f, .10f, z}, q{x + .07f, .10f, z}, r{x + .07f, .28f, z}, t{x - .07f, .28f, z}; if (s > 0) m.quad(p, q, r, t); else m.quad(q, p, t, r); }
-    for (float s : {-1.f, 1.f}) { float x = s * .345f; V3 p{x, .10f, .08f}, q{x, .10f, -.08f}, r{x, .28f, -.08f}, t{x, .28f, .08f}; if (s > 0) m.quad(p, q, r, t); else m.quad(q, p, t, r); } }
-  { Builder& m = b[M_LIGHTHOUSE]; for (int i = 0; i < 4; i++) { if (i & 1) m.color(.86f, .22f, .20f); else m.color(.96f, .95f, .92f); m.frustum(.24f - .03f * i, .21f - .03f * i, i * .36f, (i + 1) * .36f, 8, false); }
-    m.color(1, .85f, .5f, 1); m.frustum(.10f, .10f, 1.44f, 1.62f, 8); m.color(.30f, .28f, .32f); m.frustum(.17f, 0, 1.62f, 1.82f, 8); }
-  { Builder& m = b[M_BOAT]; m.color(.55f, .33f, .22f); V3 f{0, .10f, .55f}, k{0, .10f, -.40f};
-    V3 l{.17f, .12f, -.05f}, r{-.17f, .12f, -.05f}, d{0, -.10f, .02f};
-    m.tri(f, l, r); m.tri(k, r, l); m.tri(f, d, l); m.tri(f, r, d); m.tri(k, l, d); m.tri(k, d, r);
-    m.color(1, 1, 1, 0); V3 t{0, .92f, .02f}, s0{0, .18f, .02f}, s1{.10f, .20f, -.36f}, j{-.04f, .20f, .42f};
-    m.tri(t, s0, s1); m.tri(t, s1, s0); m.tri(t, j, s0); m.tri(t, s0, j); }
-  { Builder& m = b[M_WHALE];
-    const int NR = 9, NS = 8; const float zs[NR] = {.50f, .44f, .30f, .12f, -.06f, -.22f, -.34f, -.44f, -.50f}, rs[NR] = {.02f, .11f, .17f, .185f, .165f, .12f, .075f, .040f, .02f};
-    auto P = [&](int i, int j) { float a = 2 * PI * j / NS; return V3{std::cos(a) * rs[i], std::sin(a) * rs[i] * .92f + (zs[i] < 0 ? zs[i] * zs[i] * .25f : 0), zs[i]}; };
-    for (int i = 0; i + 1 < NR; i++) for (int j = 0; j < NS; j++) { if (j >= NS / 2 && zs[i] > -.3f) m.color(.90f, .94f, .97f); else m.color(.22f, .36f, .54f); m.quad(P(i, j), P(i, j + 1), P(i + 1, j + 1), P(i + 1, j)); }
-    m.color(.18f, .30f, .47f);
-    for (float s : {-1.f, 1.f}) { V3 a{0, .06f, -.46f}, c{s * .24f, .09f, -.62f}, e{0, .07f, -.56f}; m.tri(a, c, e); m.tri(a, e, c); V3 p{s * .14f, -.05f, .20f}, q{s * .36f, -.14f, .02f}, r{s * .13f, -.05f, .06f}; m.tri(p, q, r); m.tri(p, r, q); } }
-  { Builder& m = b[M_BALLOON]; m.color(1, 1, 1, 0); m.ball(1, {0, .75f, 0}, {.36f, .40f, .36f}); m.frustum(.09f, .26f, .28f, .50f, 7, false); m.color(.55f, .38f, .24f); m.box({-.08f, 0, -.08f}, {.08f, .13f, .08f});
-    m.color(1, .7f, .3f, 1); m.frustum(.045f, 0, .15f, .30f, 5); }
-  { Builder& m = b[M_ROCKET]; m.color(.95f, .95f, .97f); m.frustum(.14f, .20f, .12f, .40f, 10); m.frustum(.20f, .17f, .40f, .80f, 10, false); m.color(.90f, .26f, .24f); m.frustum(.17f, 0, .80f, 1.15f, 10, false);
-    for (int i = 0; i < 3; i++) { float a = 2 * PI * i / 3; V3 d{std::cos(a), 0, std::sin(a)}; V3 p = d * .15f + V3{0, .42f, 0}, q = d * .36f, r = d * .14f + V3{0, .14f, 0}; m.tri(p, q, r); m.tri(p, r, q); }
-    m.color(.6f, .9f, 1, 1); for (float s : {-1.f, 1.f}) { float z = s * .205f; V3 p{-.06f, .54f, z}, q{.06f, .54f, z}, r{.06f, .66f, z}, t{-.06f, .66f, z}; if (s > 0) m.quad(p, q, r, t); else m.quad(q, p, t, r); } }
-  { Builder& m = b[M_BALL]; m.color(1, 1, 1, 0); m.ball(3, {0, 0, 0}, {1, 1, 1}, 0, true); }
-  { Builder& m = b[M_ROCK]; m.color(.55f, .42f, .40f); m.ball(1, {0, 0, 0}, {1, .86f, .92f}, .20f, false, 11); }
+  buildMeshList(b);
   for (int i = 0; i < MESH_COUNT; i++) {
     glGenBuffers(1, &meshes[i].vbo);
     glBindBuffer(GL_ARRAY_BUFFER, meshes[i].vbo);
@@ -427,11 +437,18 @@ void attrOff(int n) { for (int i = 0; i < n; i++) { glVertexAttribDivisor((GLuin
 void common(Prog& p, const DrawList& d, const M4& vp, V3 eye) {
   glUseProgram(p.id);
   p.m4("u_vp", vp);
-  p.v3("u_eye", eye); p.v3("u_sun", d.sun); p.v3("u_C", d.C); p.v3("u_atmo", d.pal.atmo);
-  p.f("u_R", d.R); p.f("u_sunK", d.sunK); p.f("u_time", d.time); p.f("u_room", d.room); p.f("u_flash", d.flash); p.f("u_life", d.life);
+  p.v3("u_eye", eye); p.v3("u_sun", d.sun); p.v3("u_C", d.C);
+  p.v3("u_star", d.starCol); p.f("u_R", d.R); p.f("u_sunK", d.sunK); p.f("u_time", d.time); p.f("u_room", d.room); p.f("u_flash", d.flash);
   float c[12];
   for (int i = 0; i < 3; i++) { c[i * 4] = d.clouds[i].x; c[i * 4 + 1] = d.clouds[i].y; c[i * 4 + 2] = d.clouds[i].z; c[i * 4 + 3] = d.cloudR[i]; }
   glUniform4fv(p.u("u_cloud"), 3, c);
+}
+
+void skin(Prog& p, const PlanetSkin& k) {
+  p.v3("u_atmo", k.pal.atmo); p.v3("u_glow", k.glow); p.f("u_temp", k.temp); p.f("u_snow", k.snow); p.f("u_life", k.life);
+  glUniform4f(p.u("u_tide"), k.tide.x, k.tide.y, k.tide.z, k.tideAmp);
+  const float c[8] = {k.cov[0].x, k.cov[0].y, k.cov[0].z, k.covK[0], k.cov[1].x, k.cov[1].y, k.cov[1].z, k.covK[1]};
+  glUniform4fv(p.u("u_cov"), 2, c);
 }
 
 void drawInst(int space) {
@@ -460,6 +477,7 @@ bool rendererInit(const IcoMesh& planet) {
   pLine = link(LINE_VS, LINE_FS, false);
   pSky = link(SKY_VS, SKY_FS, false);
   pBake = link(SKYBAKE_VS, SKYBAKE_FS, false);
+  pDisc = link(DISC_VS, DISC_FS, true);
   if (!g_err.empty()) return false;
 
   glGenVertexArrays(1, &vao);
@@ -481,7 +499,9 @@ bool rendererInit(const IcoMesh& planet) {
   glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, planetIbo);
   glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)(planet.idx.size() * 4), planet.idx.data(), GL_STATIC_DRAW);
 
-  IcoMesh a = makeIco(4);
+  IcoMesh a = makeIco(4);  // serve all'atmosfera e ai mondi piccoli della galassia
+  miniVerts = a.v.size(); miniIdx = (GLsizei)a.idx.size();
+  glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
   std::vector<float> av;
   for (V3 p : a.v) { av.push_back(p.x); av.push_back(p.y); av.push_back(p.z); av.push_back(0); }
   glGenBuffers(1, &atmoVbo);
@@ -506,7 +526,13 @@ bool rendererInit(const IcoMesh& planet) {
 
   glGenBuffers(1, &ptsVbo);
   glGenBuffers(1, &linesVbo);
+  glGenBuffers(MINI_SLOTS, miniGeo);
+  glGenBuffers(MINI_SLOTS, miniDyn);
+  glGenBuffers(1, &miniIbo);
+  glGenBuffers(1, &discVbo);
   for (auto& s : instVbo) glGenBuffers(MESH_COUNT, s);
+  glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, miniIbo);
+  glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)(a.idx.size() * 4), a.idx.data(), GL_STATIC_DRAW);
   buildMeshes();
   bakeSky();
   GLenum e = glGetError();
@@ -522,6 +548,15 @@ void rendererUpload(DrawList& d) {
   nPts = d.pts.size();
   nLines = d.lines.size();
   if (nPts) up(ptsVbo, d.pts.data(), nPts * sizeof(GPoint), GL_STREAM_DRAW);
+  // Le finestre opache prima, gli anelli trasparenti dopo.
+  std::stable_partition(d.discs.begin(), d.discs.end(), [](const Disc& k) { return !k.soft(); });
+  nWindows = 0; for (const Disc& k : d.discs) nWindows += !k.soft();
+  nDiscs = d.discs.size();
+  if (nDiscs) up(discVbo, d.discs.data(), nDiscs * sizeof(Disc), GL_STREAM_DRAW);
+  for (const Mini& m : d.minis) {
+    if (*m.newGeo) { up(miniGeo[m.slot], m.geo, miniVerts * 16, GL_STATIC_DRAW); *m.newGeo = false; }
+    if (*m.newDyn) { up(miniDyn[m.slot], m.dyn, miniVerts * 4, GL_DYNAMIC_DRAW); *m.newDyn = false; }
+  }
   if (nLines) up(linesVbo, d.lines.data(), nLines * sizeof(GLine), GL_STREAM_DRAW);
   for (int i = 0; i < MESH_COUNT; i++) {
     nInst[0][i] = d.world[i].size();
@@ -543,23 +578,43 @@ void rendererDraw(const DrawList& d, const M4& view, const M4& proj, V3 eye) {
   glClearColor(0, 0, 0, 0);
   glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
-  // Pianeta
+  // Pianeti: quello in mano, dettagliato, e quelli della galassia, con la stessa pelle
   common(pPlanet, d, vp, eye);
-  pPlanet.m4("u_model", d.planetM);
-  pPlanet.v3("u_soil", d.pal.soil); pPlanet.v3("u_rock", d.pal.rock); pPlanet.v3("u_grass", d.pal.grass);
-  pPlanet.v3("u_lush", d.pal.lush); pPlanet.v3("u_deep", d.pal.deep); pPlanet.v3("u_shallow", d.pal.shallow);
-  glBindBuffer(GL_ARRAY_BUFFER, planetVbo); attr(0, 4, GL_FLOAT, false, 16, 0, 0);
-  glBindBuffer(GL_ARRAY_BUFFER, planetDyn); attr(1, 4, GL_UNSIGNED_BYTE, true, 4, 0, 0);
-  glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, planetIbo);
-  glDrawElements(GL_TRIANGLES, planetIdx, GL_UNSIGNED_INT, nullptr);
+  auto planet = [&](const PlanetSkin& k, const M4& model, GLuint geo, GLuint dyn, GLuint ibo, GLsizei n) {
+    skin(pPlanet, k);
+    pPlanet.m4("u_model", model);
+    pPlanet.v3("u_soil", k.pal.soil); pPlanet.v3("u_rock", k.pal.rock); pPlanet.v3("u_grass", k.pal.grass);
+    pPlanet.v3("u_lush", k.pal.lush); pPlanet.v3("u_deep", k.pal.deep); pPlanet.v3("u_shallow", k.pal.shallow);
+    glBindBuffer(GL_ARRAY_BUFFER, geo); attr(0, 4, GL_FLOAT, false, 16, 0, 0);
+    glBindBuffer(GL_ARRAY_BUFFER, dyn); attr(1, 4, GL_UNSIGNED_BYTE, true, 4, 0, 0);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ibo);
+    glDrawElements(GL_TRIANGLES, n, GL_UNSIGNED_INT, nullptr);
+  };
+  if (d.showMain) planet(d.skin, d.planetM, planetVbo, planetDyn, planetIbo, planetIdx);
+  const float none[12] = {0};
+  if (!d.minis.empty()) glUniform4fv(pPlanet.u("u_cloud"), 3, none);  // le ombre delle nuvole sono solo del mondo in mano
+  for (const Mini& m : d.minis) { pPlanet.v3("u_C", m.C); pPlanet.f("u_R", m.R); planet(m.skin, m.model, miniGeo[m.slot], miniDyn[m.slot], miniIbo, miniIdx); }
   attrOff(2);
 
   // Mesh istanziate
   common(pLit, d, vp, eye);
-  pLit.m4("u_model", d.planetM);
-  drawInst(1);
-  pLit.m4("u_model", M4{});
+  skin(pLit, d.skin);
+  if (d.showMain) { pLit.f("u_flora", 1); pLit.m4("u_model", d.planetM); drawInst(1); }
+  pLit.f("u_flora", 0); pLit.m4("u_model", M4{});
   drawInst(0);
+
+  auto discs = [&](size_t from, size_t n) {
+    if (!n) return;
+    common(pDisc, d, vp, eye);
+    glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_CUBE_MAP, skyTex); glUniform1i(pDisc.u("u_sky"), 0);
+    glBindBuffer(GL_ARRAY_BUFFER, quadVbo); attr(0, 2, GL_FLOAT, false, 0, 0, 0);
+    glBindBuffer(GL_ARRAY_BUFFER, discVbo);
+    for (int k = 0; k < 4; k++) attr((GLuint)(1 + k), 4, GL_FLOAT, false, sizeof(Disc), from * sizeof(Disc) + (size_t)k * 16, 1);
+    glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, (GLsizei)n);
+    attrOff(5);
+  };
+  glDisable(GL_CULL_FACE);
+  discs(0, nWindows);
 
   // Cielo, solo dove non c'e' altro
   glDepthMask(GL_FALSE);
@@ -578,6 +633,8 @@ void rendererDraw(const DrawList& d, const M4& view, const M4& proj, V3 eye) {
 
   // Tutto cio' che e' luce si somma
   glEnable(GL_BLEND);
+  glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+  discs(nWindows, nDiscs - nWindows);
   glBlendFunc(GL_ONE, GL_ONE);
   auto points = [&](GLuint vbo, GLsizei n, const M4& m, float gain) {
     if (!n || gain <= .003f) return;
@@ -594,10 +651,10 @@ void rendererDraw(const DrawList& d, const M4& view, const M4& proj, V3 eye) {
 
   glEnable(GL_CULL_FACE);
   common(pAtmo, d, vp, eye);
-  pAtmo.f("u_shell", d.R * 1.20f);
   glBindBuffer(GL_ARRAY_BUFFER, atmoVbo); attr(0, 4, GL_FLOAT, false, 16, 0, 0);
   glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, atmoIbo);
-  glDrawElements(GL_TRIANGLES, atmoIdx, GL_UNSIGNED_INT, nullptr);
+  if (d.showMain) { skin(pAtmo, d.skin); pAtmo.f("u_shell", d.R * 1.20f); glDrawElements(GL_TRIANGLES, atmoIdx, GL_UNSIGNED_INT, nullptr); }
+  for (const Mini& m : d.minis) { skin(pAtmo, m.skin); pAtmo.v3("u_C", m.C); pAtmo.f("u_R", m.R); pAtmo.f("u_shell", m.R * 1.22f); glDrawElements(GL_TRIANGLES, atmoIdx, GL_UNSIGNED_INT, nullptr); }
   attrOff(1);
   glDisable(GL_CULL_FACE);
 

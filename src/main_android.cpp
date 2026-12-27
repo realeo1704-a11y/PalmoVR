@@ -206,6 +206,11 @@ void android_main(android_app* a) {
   audioInit(48000);
   std::string save = std::string(a->activity->internalDataPath ? a->activity->internalDataPath : ".") + "/mondo.sav";
   s.game.init(save.c_str());
+#ifdef PALMO_PROVA  // solo nell'APK per emulatore: subito una galassia piena, per provare il driver grafico
+  s.game.tutorial = 3; s.game.learned = ~0u; s.game.leaveWorld();
+  for (int i = 0; i < 6; i++) { Genes g; g.pal = i % 4; g.flora = i % 4; g.leaf = .15f * i; g.ring = i & 1; Body b; b.r = .042f; b.m = .03f; b.w = s.game.makeWorld(100u + (uint32_t)i, g, .7f); b.p = s.game.galC + V3{.20f * ((float)i - 2.5f), 0, .3f * (i & 1 ? 1.f : -1.f)}; const uint32_t id = s.game.addBody(b); s.game.circularize(*s.game.body(id), 1); }
+  s.game.press(B_GAS);
+#endif
   if (!eglStart(s)) LOG("EGL non disponibile");
   else {
     LOG("GL: %s", (const char*)glGetString(GL_RENDERER));

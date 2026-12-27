@@ -54,6 +54,7 @@ inline const char* glyph(unsigned char c) {
     case ':': return "01 04";
     case '\'': return "0604";
     case '-': return "0333";
+    case '+': return "0343 2125";
     case '?': return "05163645442322 20";
     case 1: return "46060040 0333 1827";
     case 2: return "0004264440 0242 1928";

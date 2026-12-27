@@ -5,7 +5,9 @@
 //   sistema : origine nel centro del pianeta, unita' = raggio del pianeta, assi del mondo
 //   pianeta : come "sistema" ma ruotato insieme al pianeta (pq)
 #pragma once
+#include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "render.h"
@@ -13,7 +15,7 @@
 
 constexpr int PLANET_SUB = 5;
 constexpr int NV = 10 * (1 << (2 * PLANET_SUB)) + 2;  // 10242 celle
-const V3 RING_POS{1.55f, -1.75f, .70f};               // anello stanza/cosmo, relativo al giocatore
+constexpr int NM = 2562;                              // celle di un mondo piccolo: le prime dell'icosfera grande
 constexpr float BASE_R = 0.15f;                       // raggio del pianeta a scala 1, in metri
 
 // Ordine delle 26 articolazioni come in XR_EXT_hand_tracking.
@@ -31,7 +33,7 @@ struct FrameInput {
   float dt = 0;
   V3 headPos; Q headRot;
   HandInput hand[2];
-  bool toggleRoom = false;  // pulsante B/Y appena premuto
+  bool menu = false;        // un pulsante del controller appena premuto: mostra il menu
   bool canRoom = false;     // passthrough disponibile
   bool flat = false;        // modalita' schermo (browser / telefono)
   V3 rayO, rayD;            // raggio del puntatore in modalita' schermo
@@ -39,7 +41,45 @@ struct FrameInput {
   float wheel = 0;
 };
 
-enum Kind { K_NONE, K_PLANET, K_SUN, K_MOON, K_CLOUD, K_METEOR, K_RING };
+enum Kind { K_NONE, K_PLANET, K_SUN, K_MOON, K_CLOUD, K_METEOR,
+            K_SPIN,    // dita posate su un mondo: lo fanno girare; tirando via si stacca un pizzico di bosco
+            K_TUFT,    // il pizzico di bosco tra le dita
+            K_BODY, K_DUST, K_TIME, K_VOID, K_GAS, K_PEN, K_GALAXY, K_NEWGAL, KIND_COUNT };
+// Si sale e si scende con lo stesso gesto: due mani che schiacciano o allargano.
+enum Level { WORLD, GALAXY, UNIVERSE };
+enum Button { B_WORLD, B_GALAXY, B_UNIVERSE, B_ROOM, B_DRAW, B_GAS, B_CENTER, B_GUIDE, B_UNDO, B_CLEAR, B_DONE, BUTTON_COUNT };
+
+// Cio' che rende diverso un mondo da un altro, e che si mescola quando due mondi si uniscono.
+struct Genes { int32_t pal = 0; float leaf = 0, sea = 0; int32_t flora = 0; float glow = .47f; int32_t ring = 0; };
+struct MCell { float h = 0, m = 0, life = 0; };
+struct MTree { int cell; float size, rot, thr, g; uint8_t type; };
+struct VillageSeed { int32_t cell, target, light; };
+struct World {
+  uint32_t seed = 1; Genes g; std::string name;
+  float temp = 0, life = 0, giant = 0, age = 0; int giantCell = -1, giantType = 0;
+  float storm = 0, snow = 0, cyc = 0, bolt = 0, carry = 0, flash = 0; V3 cycN{0, 1, 0}, boltN{0, 1, 0};  // meteo in corso, 1 -> 0
+  float tide = 0; V3 tideN{0, 1, 0}; float cov[2] = {0, 0}; V3 covN[2]; float seedT = 12, acc = 0;
+  std::vector<MCell> c; std::vector<MTree> trees; std::vector<float> geo; std::vector<uint8_t> dyn;
+  bool newGeo = true, newDyn = true; int slot = -1, sprouted = 0;
+  // Memoria di quando ci si e' stati dentro
+  std::vector<VillageSeed> vill; uint32_t milestones = 0; bool complete = false, met = false;
+};
+typedef std::shared_ptr<World> WorldP;
+enum BodyType { B_PLANET, B_STAR, B_HOLE, B_PULSAR, B_DUST, B_MOON };
+struct Body {
+  uint32_t id = 0, parent = 0; int type = B_PLANET; V3 p, v, col{1.f, .70f, .30f}; Q q; float m = .01f, r = .02f;
+  float t = 0, food = 0, cool = 0, ang = 0, show = 1, orbR = 0, orbA = 0; bool gone = false, birth = false; WorldP w; std::vector<V3> trail;
+};
+struct Vine { uint32_t a, b; float g; };
+struct Seed { V3 p, v; uint32_t to; Genes g; float t; };
+struct Galaxy { uint32_t id = 0; std::string name; float hue = 0; std::vector<Body> bodies; std::vector<Vine> vines; V3 p, v; float spin = 0, show = 1; };
+struct Gas { V3 p, v, c; float s, ph; };
+struct Constel { std::vector<V3> stars; std::vector<std::pair<int, int>> links; };  // direzioni nel cielo, rispetto a frame
+struct Spark { V3 p, v, c; float life, max, size; int kind; };  // coordinate mondo: 0 frena, 1 cade, 2 va dritta
+struct Popup { V3 p; std::string s; float t; V3 c; float size; };
+struct Portal { V3 p, n, a, b; float r = .3f, open = 0, t = 0, life = 9, seed = 0; };
+struct Btn { int id; V3 p; float near = 0; };
+struct WRef { World* w = nullptr; V3 C; float R = 1; Q q; Body* b = nullptr; };  // un mondo qualunque; b nullo = quello in mano
 
 struct Hand {
   bool active = false, joints = false, held = false;
@@ -51,10 +91,18 @@ struct Hand {
   V3 offP; Q offQ;
   float depth = .5f;
   float hapAmp = 0, hapDur = 0;   // richiesta di vibrazione, consumata dalla piattaforma
+  bool fist = false;              // mano nuda chiusa a pugno in questo istante
+  bool whole = false;             // presa a mano piena (pugno, impugnatura) invece che con le dita
+  V3 palm, palmN, fwd;            // centro del palmo, verso in cui guarda, direzione delle dita
+  uint32_t body = 0;              // corpo della galassia che sta toccando (0 = il mondo in mano)
+  V3 start; Q q0; float t = 0, far = 0; Genes g;
+  // Gesti: cerchi col dito, dita che spargono la neve
+  V3 cirC, cirP; float cirA = 0, cirT = 0, shakeT = 9, shakeV = 0; int shakes = 0;
+  void buzz(float a, float d) { if (a >= hapAmp) { hapAmp = a; hapDur = d; } }
 };
 
 struct Cell { V3 n; float h = 0, m = 0, life = 0, sun = 0, scorch = 0, glow = 0; };
-struct Site { V3 n; int cell; float r; uint8_t type; bool blossom, blocked; float thr, rot, size, g, v; V3 tint; };
+struct Site { V3 n; int cell; float r; uint8_t type, base; bool blossom, blocked; float thr, rot, size, g, v; V3 tint; };
 struct House { V3 n; float r, rot, g, size; uint8_t type; V3 tint; };
 struct Village { int cell; V3 n; int target; float timer; bool lighthouse; std::vector<House> houses; };
 struct Cloud { V3 p; float water = 1, rain = 0, phase = 0; Q q; };
@@ -70,7 +118,21 @@ class Game {
   void init(const char* saveFile);  // nullptr = nessun salvataggio
   void update(const FrameInput& in);
   void save();
-  void newWorld(uint32_t seed, int pal);
+  void newWorld(uint32_t seed, int pal);     // un mondo nuovo tra le mani (e nella galassia)
+  WorldP makeWorld(uint32_t seed, Genes g, float life);
+  void enterWorld(uint32_t bodyId, bool hands);  // il mondo piccolo diventa quello in mano
+  void leaveWorld();                              // il mondo in mano torna nella sua orbita
+  void enterGalaxy(int i);
+  void leaveGalaxy();
+  void press(int button);
+  void doStorm(WRef r); void doSnow(WRef r); void doCyclone(WRef r, V3 n);
+  void sow(WRef r, V3 n, const Genes& g, float radius);
+  uint32_t crossWorlds(uint32_t a, uint32_t b);         // due mondi diventano uno
+  uint32_t addBody(Body b);
+  Body* body(uint32_t id);
+  WRef worldNear(V3 p, float within);               // il mondo piu' vicino a un punto della stanza
+  void circularize(Body& b, float amount);
+  void intro() { if (level == WORLD) introT = 0; }  // il mondo entra nella stanza da un portale
 
   DrawList draw;
   Hand hand[2];
@@ -91,7 +153,7 @@ class Game {
   float scale = 1, viewScale = 1;
   float lifeAvg = 0, watered = 0, time = 0, worldTime = 0;
   int trees = 0, caught = 0, impacts = 0, worlds = 0;
-  bool complete = false, wantRoom = false;
+  bool complete = false, wantRoom = true;
   int rocketPhase = 0;
   float rocketT = 0;
   V3 rocketP, rocketV, rocketUp;
@@ -99,14 +161,42 @@ class Game {
   V3 toHead{0, 0, 1};  // dal pianeta verso gli occhi
   Q frame;             // orientamento (solo imbardata) del giocatore quando il gioco si e' messo davanti a lui
 
+
+  int level = WORLD, tutorial = 0;
+  float gal = 0, uni = 0, timeK = 1;   // dissolvenze tra i livelli; velocita' del tempo
+  WorldP home;                          // il mondo in mano
+  uint32_t homeId = 0;
+  std::vector<Galaxy> gals; int cur = 0;
+  std::vector<Body>& bodies() { return gals[(size_t)cur].bodies; }
+  const std::vector<Body>& bodies() const { return gals[(size_t)cur].bodies; }
+  std::vector<Seed> seeds;
+  std::vector<Gas> gas;
+  std::vector<Constel> constels;
+  std::vector<Spark> sparks;
+  std::vector<Popup> pops;
+  std::vector<Portal> portals;
+  std::vector<Btn> btns;
+  float menuK = 0; bool drawing = false, gasOn = false;
+  uint32_t learned = 0;
+  int notes = 0;
+  V3 galC, seat, calmPos;
+  V3 seatPos(V3 l) const { return seat + rot(frame, l); }
+  // Temperatura in un punto del mondo: identica a climate() negli shader.
+  static float localTemp(float temp, float y, float h) { return temp + .18f - .55f * y * y - .5f * std::max(0.f, h); }
+  static float lifeCap(float t) { return .10f + .90f * smooth(-.62f, -.22f, t) * (1 - .78f * smooth(.40f, .72f, t)) * (1 - smooth(.85f, 1.1f, t)); }
+  static float heat(float base, float d) { return clampf(.92f * std::log2(base / std::max(.01f, d)), -1.3f, 1.6f); }
+  static float orbitFor(float base, float temp) { return base / std::pow(2.f, temp / .92f); }
+  static Palette paletteOf(const Genes& g);
+  static std::string worldName(uint32_t seed);
+  static const char* climateName(float temp);
+  int floraFor(const Genes& g, float t, float h, float rnd, int base) const;
+
   float R() const { return BASE_R * viewScale; }
   V3 toWorld(V3 s) const { return planetPos + s * R(); }
   V3 toSys(V3 w) const { return (w - planetPos) * (1.f / R()); }
-  V3 ringWorld() const { return toWorld(rot(frame, RING_POS)); }
   int nearest(V3 n, int start = 0) const;
   void say(const char* text, const char* sub, float dur, int id);
-  void startBigBang();
-  void recenter() { anchored = false; }  // riporta il pianeta davanti agli occhi
+  void recenter() { anchored = false; }  // riporta tutto davanti agli occhi
   void rainAt(V3 n, float amount, float radius);
   void impact(V3 n);
 
@@ -116,10 +206,10 @@ class Game {
   std::vector<float> geo;
   Rng rng{1};
   uint32_t seed = 1;
-  int palId = 0;
+  std::vector<int> nbM, mid;  // vicini nei mondi piccoli; genitori dei punti aggiunti dalla suddivisione
   std::string path;
-  float simAcc = 0, saveT = 0, villageT = 0, meteorT = 0, bangT = -1, bangCharge = 0, trauma = 0, plinkT = 0, fireT = 0, balloonT = 0, tutorialT = 0;
-  int tutorial = 0, hintMeteor = 0, rocketVillage = -1, landCells = 1;
+  float simAcc = 0, saveT = 0, villageT = 0, meteorT = 0, crush = 0, trauma = 0, plinkT = 0, fireT = 0, balloonT = 0, tutorialT = 0;
+  int hintMeteor = 0, rocketVillage = -1, landCells = 1;
   unsigned milestones = 0;
   bool anchored = false;
   float twoDist = 0, twoScale = 1;
@@ -127,14 +217,22 @@ class Game {
   Q twoQ;
   bool two = false;
   V3 head; Q headQ;
-  std::vector<int> gallery;
   FrameInput in;
+  float introT = -1, trailT = 0, galAcc = 0, squeak = 0, galScale = 1, voidD = 0, bodyD = 0, crossT = 0, clapD = 9, clapT = 0, dial = 0, dialA = 0, gasT = 0, idleT = 0, menuPin = 0, noteT = 0, homing = 0, siteScan = 0, tuftHint = 0;
+  uint32_t nextId = 1, slotUsed[2] = {0, 0}; int guidePage = 0, penStar = -1; bool twoVoid = false, twoBody = false, penOn = false; int pressed = -1; float pressT = 0; V3 penFrom, penNow;
+  std::vector<V3> gasVel; std::vector<float> scratch; V3 gasC[2]; float gasN[2] = {0, 0}, clearT = 0; V3 menuP;
 
   float pan(V3 worldPos) const;
   void anchorTo(V3 headPos, Q headRot);
   void updateHands(float dt);
   void updateGrab(float dt);
   bool reach(const Hand& h, int kind, int idx, float& score) const;
+  void hover(Hand& h, int s);
+  void take(Hand& h, int s);
+  void hold(Hand& h, int s, float dt);
+  void drop(Hand& h, int s);
+  void twoHands(float dt);
+  void planetPhysics(float dt);
   void simulate(float dt);
   void updateSky(float dt);
   void updateMeteors(float dt);
@@ -144,6 +242,58 @@ class Game {
   void updateRocket(float dt);
   void updateParticles(float dt);
   void updateStory(float dt);
+  // worlds.cpp
+  void heights(uint32_t seed, std::vector<float>& h) const;
+  void loadHome0();  // costruisce terre, posti per gli alberi e il resto, poi chiama loadHome()
+  void loadHome();   // dal mondo piccolo al mondo in mano...
+  void storeHome();  // ...e ritorno
+  void miniStep(World& w, float dt);
+  void updateMini(World& w, float dt);
+  void updateWeather(World& w, WRef r, float dt);
+  void updateClimate(float dt);
+  void updateGiant(World& w, float dt);
+  PlanetSkin skinOf(const World& w, V3 C) const;
+  void drawMini(const Body& b, V3 p, float r);
+  void drawTuft(V3 p, Q q, const Genes& g, float size, float temp);
+  void drawWeather(const World& w, const WRef& r);
+  WRef homeRef() { WRef r; r.w = home.get(); r.C = planetPos; r.R = R(); r.q = pq; return r; }
+  WRef refOf(Body& b) { WRef r; r.w = b.w.get(); r.C = b.p; r.R = b.r; r.q = b.q; r.b = &b; return r; }
+  int slotFor();
+  void freeSlot(World& w);
+  // galaxy.cpp
+  void initGalaxy(Galaxy& g, bool withStar);
+  void updateGalaxy(float dt);
+  void stepGalaxy(float dt);
+  void updateVines(float dt);
+  void updateSeeds(float dt);
+  void sing(Body& b);
+  void supernova(size_t i);
+  void drawGalaxy();
+  // gestures.cpp
+  void updateMenu(float dt);
+  void updateGestures(float dt);
+  void drawMenu();
+  void guide();
+  // sky.cpp
+  void updateGas(float dt);
+  void updatePen(float dt);
+  void updateUniverse(float dt);
+  void drawSky();
+  V3 galaxySlot(int i) const;
+  int starAt(V3 dir) const;
+  const char* buttonName(int id) const;
+  void icon(int id, V3 c, V3 rt, V3 up, float s, V3 col, float al);
+  V3 lightCol() const;
+  // comuni
+  void updateExtras(float dt);
+  void drawExtras();
+  void openPortal(V3 p, float r, V3 a, V3 b, float life);
+  void spark(V3 p, V3 v, V3 c, float life, float size, int kind = 0) { if (sparks.size() < 1500) sparks.push_back({p, v, c, life, life, size, kind}); }
+  void boom(V3 p, V3 c, int n, float speed, float life, float size) { for (int i = 0; i < n; i++) spark(p, rng.dir() * (speed * rng.f(.3f, 1.f)), mix(c, {1, 1, 1}, rng.f(0, .4f)), life * rng.f(.5f, 1.f), size * rng.f(.5f, 1.f)); }
+  void popup(V3 p, const std::string& s, V3 c, float size = .024f) { if (pops.size() < 12) pops.push_back({p, s, 0, c, size}); }
+  void label(const std::string& s, V3 p, float size, V3 c, float al) { const V3 n = norm(head - p), rt = norm(cross({0, 1, 0}, n)); drawText(s, p, rt, cross(n, rt), size, 1, al, c); }
+  void prop(MeshId m, V3 p, V3 x, V3 y, V3 z, V3 tint, float emis = 0) { Inst i = makeInst(p, x, y, z, tint, emis); i.e[3] = -1; draw.world[m].push_back(i); }
+  bool teachOnce(unsigned bit) { if (learned & (1u << bit)) return false; learned |= 1u << bit; return true; }
   void spawn(V3 p, V3 v, V3 c, float life, float size, int kind);
   void burst(V3 p, V3 c, int n, float speed, float life, float size);
   bool once(unsigned bit) { if (milestones & (1u << bit)) return false; milestones |= 1u << bit; return true; }
@@ -155,3 +305,6 @@ class Game {
   void ring(V3 c, V3 n, float r, float w, V3 col, float al, int seg = 28);
   bool load();
 };
+
+// Cose gia' spiegate a chi gioca.
+enum Learned { L_MENU, L_CRUSH, L_GALAXY, L_DUST, L_TUFT, L_SOW, L_CLIMATE, L_STORM, L_SNOW, L_CYCLONE, L_TIME, L_NIGHT, L_MOON, L_GIANT, L_VINE, L_CROSS, L_GAS, L_UNIVERSE, L_DRAW, L_STAR, L_OLD, L_ENTER, L_FIST };
