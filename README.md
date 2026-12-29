@@ -34,12 +34,25 @@ Poi lo **schiacci tra le mani**, e il mondo prende il suo posto in una galassia.
 
 Nella **nebulosa** il gas si muove con le mani: stringilo in un pugno e nasce una stella del colore che hai mescolato. Le **costellazioni** le disegni tu, dentro la galassia, e i pianeti ci passano in mezzo. E se stringi tutta la galassia tra i pugni ti resta in un palmo: puoi crearne altre.
 
+## Le 50 cose nuove della 0.1.5
+
+![Girasoli, uccelli sul dito, costellazioni allo specchio, scia di luce](docs/novita.jpg)
+
+Il video `PALMO-0.1.5.mp4`, nelle [Releases](../../releases), le mostra tutte una per una (girato nel simulatore, con mani simulate).
+
+- **Acqua.** Cerchi dove tocchi il mare, onde che spingono le barche, schizzi, la balena che arriva con due colpetti, delfini che corrono col dito, laghi da scavare sulle pianure, ninfee, meduse luminose, una scia di luce di notte, arcobaleni sulle cascate.
+- **Bosco.** Salici, baobab e bambù secondo il clima; girasoli che seguono il sole, campi di lavanda, il cerchio delle fate, petali al vento, alberi che fanno figli, branchi di cervi, uccelli che si posano sul dito, semi sparsi in volo, un'onda di luce, l'abbraccio a due mani, il ghiaccio che si scioglie sotto il palmo, le oasi nel deserto.
+- **Cielo.** Aurore ai poli, nebbia all'alba, l'arcobaleno quando piove col sole, il suono del bosco da vicino.
+- **Galassia.** Le fasce di clima mentre sposti un mondo, la sua carta d'identità, la parata, la galassia che gira come un volante, boschi sulla luna, la fiammata della stella, i mondi come biglie nel palmo, i nomi.
+- **Costellazioni.** Sei colori, lo specchio, le stelle che suonano quando le tocchi, le stelle che si spostano.
+- **A modo tuo.** Quattro musiche, cinque cieli, sette mani, la stanza stellata, il gioco per mancini, il volume, le scritte che si spengono, TOGLI per l'ultima cosa lasciata, e una costellazione di **scoperte** che si accende man mano che le trovi tutte e cinquanta.
+
 ## Installare
 
-Scarica `palmo-0.1.4.apk` dalle [Releases](../../releases), poi con SideQuest oppure:
+Scarica `palmo-0.1.5.apk` dalle [Releases](../../releases), poi con SideQuest oppure:
 
 ```
-adb install -r palmo-0.1.4.apk
+adb install -r palmo-0.1.5.apk
 ```
 
 Nel visore: Libreria → Origini sconosciute → **Palmo**. Serve la modalità sviluppatore.
@@ -69,8 +82,16 @@ Per il resto c'è una regola sola: **le dita toccano la vita, la mano intera por
 | Palmo destro in su, aperto e fermo | cresce un albero: accostalo a un mondo per piantarlo, o prendilo con l'altra mano |
 | Un dito accanto a un mondo vivo, nella galassia | uno stormo lo segue fino a un altro mondo |
 | Un mondo portato all'orecchio | si sente da dentro |
+| Un dito fermo su una pianura | nasce un lago |
+| Due colpetti con un dito | sul mare arriva la balena, sulla terra parte un'onda di luce |
+| Un cerchio disegnato col dito sul bosco | il cerchio delle fate |
+| Un dito fermo, sospeso sul mondo | gli uccelli ci si posano |
+| Due palmi attorno al mondo, senza toccarlo | l'abbraccio: la vita cresce più in fretta |
+| Palmo fermo sul ghiaccio, o sul deserto | lo scioglie, o fa nascere un'oasi |
+| Due pugni nel vuoto, girati come un volante | gira tutta la galassia |
+| Un dito su una stella | la stella fa una fiammata; se è disegnata, suona la costellazione |
 
-Il pulsante GESTI li ripete uno alla volta. Nel browser: clicca e trascina, e usa la rotella per entrare e uscire dai mondi; tenendo il puntatore sul mondo si aprono il mare, i fiumi e i fiori. Il buio, la manopola del tempo, i trapianti, gli incroci, l'impronta, l'albero nel palmo e il mondo all'orecchio sono solo nel visore.
+Nel palmo c'è una seconda pagina di pulsanti (**ALTRO**): musica, volume, cielo, mani, mancino, scritte, nome, scoperte, togli. Il pulsante GESTI ripete i gesti uno alla volta. Nel browser: clicca e trascina, e usa la rotella per entrare e uscire dai mondi; tenendo il puntatore sul mondo si aprono il mare, i fiumi e i fiori. Il buio, la manopola del tempo, i trapianti, gli incroci, l'impronta, l'albero nel palmo e il mondo all'orecchio sono solo nel visore.
 
 Si gioca da seduti o in piedi, senza spostamenti artificiali: non dà nausea. Tutto si salva da solo. I mondi delle versioni precedenti si riaprono, e quelli schiacciati in passato tornano come pianeti, con le loro terre.
 
@@ -82,6 +103,7 @@ Si gioca da seduti o in piedi, senza spostamenti artificiali: non dà nausea. Tu
 | Ogni gesto della tabella qui sopra | prove automatiche con controller finti e mani nude finte, dito per dito | ✅ |
 | Crescita, climi, trapianti, incroci, ponti, maree, musica, nebulosa, costellazioni, più galassie | prove automatiche | ✅ |
 | Mare, fiumi, carezze, impronte, alberi, stormi, mondo all'orecchio | prove automatiche | ✅ |
+| Tutte e 50 le novità della 0.1.5: onde, laghi, boschi, oasi, cascate, galassia, disegno, pulsanti e scelte | prove automatiche con mani finte, anche con controllo della memoria | ✅ |
 | Sette minuti e mezzo di gesti a caso, in ogni livello, con controllo della memoria | prova automatica (`test --mem`) | ✅ |
 | Salvataggi delle versioni precedenti | prova automatica: stesso mondo, vecchi mondi recuperati con le stesse terre | ✅ |
 | Audio sintetizzato | prove automatiche su volume e distorsione | ✅ |
@@ -90,13 +112,14 @@ Si gioca da seduti o in piedi, senza spostamenti artificiali: non dà nausea. Tu
 | Quest 3S: versione 0.1.1 | sul visore, giocata da una persona; 72 Hz senza fotogrammi persi a visore fermo | ✅ |
 | Quest 3S: versione 0.1.4, avvio, mondi salvati, fluidità | sul visore: 72 Hz, scheda grafica a 3-7 ms per fotogramma, qualche fotogramma perso solo nei primi secondi | ✅ |
 | **Quest 3S: impronta, albero nel palmo, mondo all'orecchio** | – | ❌ **non ancora verificati sul visore** |
+| **Quest 3S: le 50 novità della 0.1.5** | – | ❌ installata sul visore, ma **le novità non sono ancora state provate**: riconoscimento dei gesti nuovi, leggibilità della seconda pagina di pulsanti, fluidità |
 | Quest 2, 3, Pro | – | ❌ **non ancora** |
 
 Da verificare sul visore: quanto bene vengono riconosciuti impronta e albero nel palmo, la fluidità con molti mondi, dentro la nebulosa e con il viso vicinissimo, distanza e grandezza dei pulsanti nel palmo. Il gioco chiede 90 Hz, ma il Quest 3S su cui è stato provato è rimasto a 72. Il gioco scrive un piccolo diario nel log (`adb logcat -s PALMO`): cosa prendono le mani, quali gesti riconosce, quanto c'è da disegnare.
 
 ## Com'è fatto
 
-C++17, OpenXR e OpenGL ES 3. Nessun motore, nessun file grafico o sonoro: modelli, cieli, lettere, musica ed effetti nascono dal codice. L'APK pesa 0,8 MB.
+C++17, OpenXR e OpenGL ES 3. Nessun motore, nessun file grafico o sonoro: modelli, cieli, lettere, musica ed effetti nascono dal codice. L'APK pesa 0,95 MB.
 
 | File | |
 |---|---|
@@ -104,6 +127,8 @@ C++17, OpenXR e OpenGL ES 3. Nessun motore, nessun file grafico o sonoro: modell
 | `src/worlds.cpp` | climi, crescita, trapianti; il passaggio tra mondo grande e piccolo |
 | `src/galaxy.cpp` | orbite, incroci, semi, ponti di rami, orchestra |
 | `src/nature.cpp` | mare che si apre, fiumi, carezze, impronte, albero nel palmo, stormi, mondo all'orecchio |
+| `src/wonders.cpp` | onde, laghi, cervi, delfini, meduse, oasi, aurore, nebbia, arcobaleni |
+| `src/choices.cpp` | musiche, cieli, mani, volume, nomi, parata, scoperte |
 | `src/hands.cpp`, `src/gestures.cpp` | cosa fanno le mani, i pulsanti nel palmo, il palmo che fa buio |
 | `src/sky.cpp` | nebulosa, costellazioni, galassie viste da fuori |
 | `src/save.cpp` | salvataggi, compresi quelli delle versioni vecchie |
@@ -112,6 +137,7 @@ C++17, OpenXR e OpenGL ES 3. Nessun motore, nessun file grafico o sonoro: modell
 | `src/xr.cpp` | OpenXR: occhi, mani, controller, passthrough |
 | `src/main_android.cpp`, `src/main_web.cpp`, `src/flat.cpp` | ingressi per visore, browser e schermo |
 | `tests/` | prove di gioco e runtime OpenXR finto |
+| `tools/video/` | il video delle novità: scene, montaggio, musica, voce e file MP4, tutto da codice |
 
 ### Compilare
 

@@ -5,6 +5,7 @@
 
 const V3 WARM{1.f, .78f, .42f}, ICE{.55f, .80f, 1.f}, STAR{1.f, .92f, .70f}, RAINC{.50f, .72f, 1.f}, EMBER{1.f, .42f, .12f}, PINK{1.f, .45f, .62f}, MINT{.45f, 1.f, .72f}, VIOLET{.66f, .42f, 1.f};
 
+extern const V3 INK[6];  // colori delle costellazioni (choices.cpp)
 inline float hash1(uint32_t x) { x = (x ^ 61u) ^ (x >> 16); x *= 9u; x ^= x >> 4; x *= 0x27d4eb2du; x ^= x >> 15; return (float)(x & 0xFFFFFF) / 16777216.f; }
 inline V3 flatten(V3 v, V3 n) { return v - n * dot(v, n); }  // toglie la parte lungo n
 inline float angleBetween(V3 a, V3 b) { return std::acos(clampf(dot(norm(a), norm(b)), -1, 1)); }

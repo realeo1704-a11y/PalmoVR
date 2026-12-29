@@ -49,13 +49,14 @@ void Game::take(Hand& h, int s) {
   h.kind = h.hover; h.idx = h.hidx;
   const bool meant = in.flat || angleBetween(h.p - head, rot(headQ, {0, 0, -1})) < 1.05f;
   if (introT >= 0) { h.kind = K_NONE; return; }
-  if (s == 0 && !in.flat && !h.whole && sprout > .45f && std::min(len(h.p - saplingTop()), len(h.p - hand[1].palm)) < .055f) { h.kind = K_SAPLING; h.far = sprout; h.g.leaf = sproutHue; sprout = 0; h.buzz(.6f, .06f); audioEvent(SFX_POP, 300, .4f, pan(h.p)); return; }
+  if (s == menuHand() && !in.flat && !h.whole && sprout > .45f && std::min(len(h.p - saplingTop()), len(h.p - hand[treeHand()].palm)) < .055f) { h.kind = K_SAPLING; h.far = sprout; h.g.leaf = sproutHue; sprout = 0; h.buzz(.6f, .06f); audioEvent(SFX_POP, 300, .4f, pan(h.p)); return; }
+  if (drawing && h.whole) { const int k = starAt(h.p); h.kind = K_NONE; if (k >= 0) { h.kind = K_INK; h.idx = k; h.buzz(.5f, .05f); audioEvent(SFX_GRAB, 500, .2f, pan(h.p)); } return; }
   if (drawing) { h.kind = h.whole ? K_NONE : K_PEN; if (h.kind == K_PEN) { penOn = false; penNow = {}; } return; }
   if (h.kind == K_NONE) {
     if (gasOn && level == GALAXY && meant) { h.kind = K_GAS; gasN[s] = 0; gasC[s] = {}; }
     else if (h.whole && level != UNIVERSE && meant) {
       h.kind = K_TIME; dial = 0; dialA = 0;
-      if (level == GALAXY && o.active && o.held && o.kind == K_TIME) { h.kind = o.kind = K_VOID; twoVoid = true; voidD = std::max(.08f, len(h.p - o.p)); timeK = 1; }
+      if (level == GALAXY && o.active && o.held && o.kind == K_TIME) { h.kind = o.kind = K_VOID; twoVoid = true; voidD = std::max(.08f, len(h.p - o.p)); voidA = std::atan2(hand[1].p.z - hand[0].p.z, hand[1].p.x - hand[0].p.x); voidTurn = 0; timeK = 1; }
     } else if (!h.whole && meant && level == GALAXY && gal > .7f && bodies().size() < 60 && !(o.held && o.kind == K_DUST) && (in.flat || !worldNear(h.p, .065f).w)) h.kind = K_DUST;  // non addosso a un mondo che c'e' gia'
     else if (!h.whole && meant && level == UNIVERSE && gals.size() < 7) h.kind = K_NEWGAL;
     if (h.kind == K_NONE) return;
@@ -96,11 +97,19 @@ void Game::hold(Hand& h, int s, float dt) {
       if (len(p1) - r > h.far + (h.body ? .022f : .026f)) {  // tirando via: resta tra le dita un pizzico di bosco
         World& w = h.body ? *b->w : *home; const V3 n = rot(conj(q), norm(p1)); float l = 0; int k = 0;
         for (int i = 0; i < NM; i++) if (dot(ico.v[i], n) > (h.body ? .86f : .965f)) { const float a = h.body ? w.c[i].life : cells[i].life; if (w.c[i].h > 0) { l += a; k++; } }
-        if (k && l / k > .20f) { h.kind = K_TUFT; h.g = w.g; h.t = 0; h.buzz(.9f, .08f); audioEvent(SFX_POP, 300, .5f, pan(h.p)); audioEvent(SFX_BLUB, 160, .4f, pan(h.p)); boom(h.p, MINT, 22, .25f, .8f, .006f); if (teachOnce(L_TUFT)) say("UN PIZZICO DI BOSCO", "POSALO SU UN ALTRO MONDO", 7, 61); }
+        if (k && l / k > .20f) { h.kind = K_TUFT; h.g = w.g; h.t = 0; h.far = 0; h.start = h.p; h.buzz(.9f, .08f); audioEvent(SFX_POP, 300, .5f, pan(h.p)); audioEvent(SFX_BLUB, 160, .4f, pan(h.p)); boom(h.p, MINT, 22, .25f, .8f, .006f); if (teachOnce(L_TUFT)) say("UN PIZZICO DI BOSCO", "POSALO SU UN ALTRO MONDO", 7, 61); }
         else { h.kind = K_NONE; if (h.body && teachOnce(L_FIST)) say("COL PUGNO SI PORTA", in.flat ? "" : "COL PIZZICO SI STACCA IL BOSCO", 6, 62); }
       }
       break; }
-    case K_TUFT: { if (rng.f() < dt * 9) spark(h.p, rng.dir() * .03f + V3{0, .02f, 0}, hue(h.g.glow), 1.2f, .004f); break; }
+    case K_INK: { Constel& c = ink(); if (h.idx < (int)c.stars.size()) { c.stars[(size_t)h.idx] = rot(conj(frame), h.p - galC); if (len(h.p - h.start) > .03f) mark(F_INKMOVE); } else h.kind = K_NONE; break; }
+    case K_TUFT: {
+      // Passando sopra un mondo i semi cadono a poco a poco: si semina dove si passa.
+      if (WRef r = worldNear(h.p, level == WORLD ? .125f : .060f); r.w && h.t > .35f && h.far < 16 && len(h.p - h.start) > (r.b ? .020f : .042f)) {
+        h.start = h.p; h.far += 1; const V3 n = norm(h.p - r.C), k = rot(conj(r.q), n); h.buzz(.25f, .03f); audioEvent(SFX_POP, audioNote(6 + rng.i(6)), .12f, pan(h.p));
+        if (!r.b) { sowSpot(k, .105f, .62f); for (int i = 0; i < 10; i++) spawn(toSys(h.p) + rng.dir() * .05f, n * -.5f + rng.dir() * .12f, mix(hue(h.g.glow), MINT, .5f), 1.6f, .016f, 1); draw.planetDirty = true; } else for (int i = 0; i < NM; i++) if (r.w->c[(size_t)i].h > 0 && len(ico.v[(size_t)i] - k) < .34f) { r.w->c[(size_t)i].life = std::max(r.w->c[(size_t)i].life, .34f); r.w->c[(size_t)i].m = std::max(r.w->c[(size_t)i].m, .45f); }
+        if (h.far >= 4) mark(F_SPRINKLE);
+      }
+      if (rng.f() < dt * 9) spark(h.p, rng.dir() * .03f + V3{0, .02f, 0}, hue(h.g.glow), 1.2f, .004f); break; }
     case K_DUST: {
       Body* b = body(h.body); if (!b) { h.kind = K_NONE; break; }
       const float t = b->t; b->p = h.p; b->v = h.v;
@@ -151,8 +160,11 @@ void Game::drop(Hand& h, int s) {
     case K_SUN: sunV = h.v * (.35f / R()); break;
     case K_PLANET: if (!two) planetVel = h.v; break;
     case K_TUFT: {
-      WRef r = worldNear(h.p, level == WORLD ? .055f : .060f);
-      if (r.w) {
+      WRef r = worldNear(h.p, level == WORLD ? .055f : .060f); bool moon = false;
+      if (level == GALAXY) { for (Body& b : bodies()) if (!moon && b.type == B_MOON && !b.birth && len(h.p - b.p) < b.r + .026f) { moon = true; b.food = std::max(b.food, .02f); b.col = paletteOf(h.g).lush; } }
+      else if (level == WORLD && len(h.p - toWorld(moonP)) < R() * .13f + .035f) { moon = true; home->moonGreen = std::max(home->moonGreen, .02f); home->moonCol = paletteOf(h.g).lush; }
+      if (moon) { h.buzz(.8f, .1f); popup(h.p + V3{0, .06f, 0}, "LA LUNA FIORISCE", MINT); for (int k = 0; k < 5; k++) audioEvent(SFX_CHIME, audioNote(7 + k), .12f, pan(h.p)); boom(h.p, MINT, 26, .2f, 1.2f, .005f); mark(F_MOONWOOD); }
+      else if (r.w) {
         const V3 n = norm(h.p - r.C); sow(r, n, h.g, r.b ? .85f : .42f); h.buzz(.8f, .1f);
         for (int k = 0; k < 4; k++) audioEvent(SFX_MARIMBA, audioNote(5 + k * 2), .20f, pan(h.p));
         const float t = localTemp(r.w->temp, rot(conj(r.q), n).y, .08f), cap = lifeCap(t);
@@ -191,6 +203,8 @@ void Game::drop(Hand& h, int s) {
       boom(h.p, c, 140, 1.1f, 1.8f, .013f); draw.flash = std::max(draw.flash, .35f); h.buzz(1, .3f); popup(h.p + V3{0, .10f, 0}, "UNA STELLA!", c, .034f); for (int k = 0; k < 6; k++) audioEvent(SFX_CHIME, audioNote(4 + k * 2), .2f, pan(h.p)); audioEvent(SFX_BOOM, 60, .6f, pan(h.p)); learned |= 1u << L_STAR; gasN[s] = 0;
       break; }
     case K_SAPLING: { WRef r = worldNear(h.p, level == WORLD ? .050f : .045f); if (!r.w || !plantTree(r, norm(h.p - r.C), h.far, h.g.leaf)) { boom(h.p, MINT, 24, .2f, 1.2f, .006f); audioEvent(SFX_WHOOSH, 0, .2f, pan(h.p)); } else h.buzz(1, .12f); break; }
+    case K_INK: save(); break;
+    case K_SPIN: if (in.flat && h.t < .28f && len(h.p - h.start) < .02f && !h.body && level == WORLD) tapAt(rot(conj(pq), norm(h.start - planetPos)), s); break;
     case K_PEN: learned |= 1u << L_DRAW; break;  // l'ultima stella la posa updatePen()
     case K_TIME: timeK = 1; dial = dialA = 0; audioEvent(SFX_WOOD, 500, .2f, pan(h.p)); break;
     case K_GALAXY: if (in.flat && h.t < .35f && h.idx < (int)gals.size()) { enterGalaxy(h.idx); } break;
@@ -246,7 +260,9 @@ void Game::twoHands(float dt) {
   // --- due pugni nel vuoto: si stringe tutta la galassia ---
   if (twoVoid) {
     if (!on(a, K_VOID, K_VOID) || !on(b, K_VOID, K_VOID)) { twoVoid = false; for (Hand* h : {&a, &b}) if (h->kind == K_VOID) h->kind = K_NONE; }
-    else { const float z = clampf(d / voidD, .15f, 1.25f); galScale += (z - galScale) * damp(14, dt); a.buzz(.25f * (1 - z) + .03f, .02f); b.buzz(.25f * (1 - z) + .03f, .02f); if (galScale < .42f) { twoVoid = false; for (Hand* h : {&a, &b}) h->kind = K_NONE; gals[cur].p = mid; leaveGalaxy(); } }
+    else {
+      const float an = std::atan2(b.p.z - a.p.z, b.p.x - a.p.x); float da = an - voidA; if (da > PI) da -= 2 * PI; if (da < -PI) da += 2 * PI; voidA = an; if (std::fabs(da) < .5f && d > .10f) { turnGalaxy(-da); if ((voidTurn += std::fabs(da)) > .5f) mark(F_TURNGAL); }  // come un volante
+      const float z = clampf(d / voidD, .15f, 1.25f); galScale += (z - galScale) * damp(14, dt); a.buzz(.25f * (1 - z) + .03f, .02f); b.buzz(.25f * (1 - z) + .03f, .02f); if (galScale < .42f) { twoVoid = false; for (Hand* h : {&a, &b}) h->kind = K_NONE; gals[cur].p = mid; leaveGalaxy(); } }
   } else if (level == GALAXY) galScale += (1 - galScale) * damp(6, dt);
 
   // --- un mondo per mano, premuti piano uno contro l'altro: si incrociano ---

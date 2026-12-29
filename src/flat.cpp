@@ -4,6 +4,7 @@
 
 V3 flatEye{0, 0, 0};
 Q flatRot = axisAngle({1, 0, 0}, -.11f);
+float flatHalf = 27.f, flatAlpha = 0;  // mezzo campo visivo in gradi; 1 = lascia trasparente la stanza (servono al video)
 
 namespace {
 
@@ -11,10 +12,10 @@ GLuint fboMs, rbColor, rbDepth, fboRes, tex, post, vbo, vaoPost;
 int W = 0, H = 0;
 
 void tangents(int w, int h, float& tx, float& ty) {
-  ty = std::tan(27.f * PI / 180);
+  ty = std::tan(flatHalf * PI / 180);
   float a = (float)w / (float)std::max(1, h);
   tx = ty * a;
-  const float minX = std::tan(24.f * PI / 180);  // in verticale allarga, cosi' il sistema resta visibile
+  const float minX = std::tan(std::min(24.f, flatHalf) * PI / 180);  // in verticale allarga, cosi' il sistema resta visibile
   if (tx < minX) { tx = minX; ty = tx / a; }
 }
 
@@ -49,8 +50,8 @@ bool flatInit() {
   post = glCreateProgram();
   glAttachShader(post, sh(GL_VERTEX_SHADER, "#version 300 es\nlayout(location=0) in vec2 q; out vec2 t; void main(){ t = q * 0.5 + 0.5; gl_Position = vec4(q, 0.0, 1.0); }"));
   glAttachShader(post, sh(GL_FRAGMENT_SHADER,
-      "#version 300 es\nprecision highp float; in vec2 t; uniform sampler2D s; out vec4 o;"
-      "void main(){ vec3 c = texture(s, t).rgb; c = mix(c * 12.92, 1.055 * pow(max(c, vec3(1e-5)), vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c)); o = vec4(c, 1.0); }"));
+      "#version 300 es\nprecision highp float; in vec2 t; uniform sampler2D s; uniform float a; out vec4 o;"
+      "void main(){ vec4 q = texture(s, t); vec3 c = q.rgb; c = mix(c * 12.92, 1.055 * pow(max(c, vec3(1e-5)), vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c)); o = vec4(c, mix(1.0, q.a, a)); }"));
   glLinkProgram(post);
   GLint ok = 0;
   glGetProgramiv(post, GL_LINK_STATUS, &ok);
@@ -84,6 +85,7 @@ void flatDraw(Game& g, int w, int h) {
   glDisable(GL_BLEND);
   glDisable(GL_CULL_FACE);
   glUseProgram(post);
+  glUniform1f(glGetUniformLocation(post, "a"), flatAlpha);
   glActiveTexture(GL_TEXTURE0);
   glBindTexture(GL_TEXTURE_2D, tex);
   glBindVertexArray(vaoPost);

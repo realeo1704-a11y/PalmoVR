@@ -303,7 +303,8 @@ static void testMenu() {
     for (int i = 0; i < 40; i++) { const float d = .12f * std::fabs(1 - i / 20.f); bare(p, 1, at - f * (.132f + d) - n * .0f - cross(f, n) * 0.f, n, f); const V3 e = at - f * d - p.in.hand[1].j[J_INDEX + 4]; for (V3& j : p.in.hand[1].j) j += e; p.step(); }
     bare(p, 1, {.5f, -.4f, -.1f}, {0, -1, 0}, {0, 0, -1}); p.step(6);
   };
-  const bool room = g.wantRoom; touch(B_ROOM); CHECK(g.wantRoom != room, "stanza/cosmo"); touch(B_ROOM); CHECK(g.wantRoom == room, "e ritorno, una volta per tocco");
+  const bool room = g.wantRoom; touch(B_ROOM); CHECK(g.wantRoom == room && g.starry, "stanza stellata"); touch(B_ROOM); CHECK(g.wantRoom != room, "cosmo"); touch(B_ROOM); CHECK(g.wantRoom == room && !g.starry, "e ritorno, una volta per tocco");
+  touch(B_MORE); CHECK(g.menuMore && g.btns.size() >= 10, "seconda pagina: %d", (int)g.btns.size()); const int m0 = g.mood; touch(B_MUSIC); CHECK(g.mood == (m0 + 1) % 4, "si preme anche in fondo alla pagina"); touch(B_BACK); CHECK(!g.menuMore, "e si torna indietro");
   touch(B_GALAXY); CHECK(g.level == GALAXY, "galassia col pulsante (%d)", g.level); p.step(150);
   bool any = false; for (const Btn& b : g.btns) any |= b.id == B_WORLD; CHECK(any, "nella galassia i pulsanti cambiano"); touch(B_WORLD); CHECK(g.level == WORLD, "ritorno al mondo (%d)", g.level);
   p.in.hand[0].active = false; p.step(40); CHECK(g.menuK < .05f, "mano via: menu chiuso");
@@ -423,7 +424,7 @@ static void testDrawingAndUniverse() {
   }
   { Player p(path); Game& g = *p.g; p.step(5); size_t n = 0; for (const Body& b : g.bodies()) n += b.w != nullptr; CHECK(g.gals.size() == 2 && n == worlds && g.homeId == home, "riaperto: galassie %d mondi %d", (int)g.gals.size(), (int)n); CHECK(g.gals[0].ink.stars.size() == 3 && g.gals[0].ink.links.size() == 2 && g.gals[1].ink.stars.empty() && len(g.gals[0].ink.stars[0] - V3{-.22f, .14f, .30f}) < .012f, "costellazioni salvate al loro posto"); g.save(); }
   {  // un salvataggio della 0.1.2: li' i disegni erano direzioni nel cielo. La figura deve arrivare intera, dentro la galassia
-    std::vector<uint8_t> f; { FILE* h = std::fopen(path, "rb"); int c; while ((c = std::fgetc(h)) != EOF) f.push_back((uint8_t)c); std::fclose(h); } const size_t tail = 2 * 8 + 3 * sizeof(V3) + 2 * 8 + worlds * 12;  // disegni, e i mondi senza fiumi ne' altro
+    std::vector<uint8_t> f; { FILE* h = std::fopen(path, "rb"); int c; while ((c = std::fgetc(h)) != EOF) f.push_back((uint8_t)c); std::fclose(h); } const size_t tail = 2 * 8 + 3 * sizeof(V3) + 2 * 8 + worlds * (12 + 32) + 5;  // disegni, e i mondi senza fiumi ne' altro
      f.resize(f.size() - tail);
     auto put = [&](const void* q, size_t n) { const uint8_t* b = (const uint8_t*)q; f.insert(f.end(), b, b + n); }; const int32_t one = 1, n[2] = {3, 2}, l[4] = {0, 1, 1, 2}; std::memcpy(&f[4], &one, 4); std::memcpy(&f[40], &one, 4); const V3 s[3] = {norm(V3{-.9f, .1f, -1}), norm(V3{-.5f, .9f, -1}), norm(V3{.1f, .2f, -1})}; put(n, sizeof n); put(s, sizeof s); put(l, sizeof l);
     { FILE* h = std::fopen(path, "wb"); std::fwrite(f.data(), f.size(), 1, h); std::fclose(h); } Player p(path); Game& g = *p.g; p.step(2); const Constel& c = g.ink(); CHECK(g.gals.size() == 2 && c.stars.size() == 3 && c.links.size() == 2, "disegni della 0.1.2: %d stelle", (int)c.stars.size());
@@ -572,7 +573,7 @@ static void testChaos() {
     if (s == 2 || s == 5) green(p, 20);
     for (int k = 0; k < 72 * 75; k++) {
       p.in.dt = r.f() < .02f ? r.f(0, .3f) : 1.f / 72; p.in.menu = r.f() < .002f; p.in.canRoom = s != 3;
-      if (r.f() < .004f) g.press(r.i(BUTTON_COUNT)); if (r.f() < .001f) g.recenter(); if (r.f() < .001f) g.save(); if (r.f() < .002f) { p.in.headPos = r.dir() * r.f(0, .5f); p.in.headRot = axisAngle(r.dir(), r.f(-1.f, 1.f)); } if (r.f() < .004f) { p.in.headPos = {}; p.in.headRot = {}; }
+      if (r.f() < .012f) g.press(r.f() < .3f ? r.i(B_MORE) : r.i(BUTTON_COUNT)); if (r.f() < .0006f) g.press(100 + r.i(8)); if (r.f() < .01f) g.calm = false; if (r.f() < .001f) g.recenter(); if (r.f() < .001f) g.save(); if (r.f() < .002f) { p.in.headPos = r.dir() * r.f(0, .5f); p.in.headRot = axisAngle(r.dir(), r.f(-1.f, 1.f)); } if (r.f() < .004f) { p.in.headPos = {}; p.in.headRot = {}; }
       for (int h = 0; h < 2; h++) {
         if (--left[h] <= 0) {
           left[h] = 10 + r.i(140); const int what = r.i(9); V3 c = g.planetPos; if (g.level != WORLD && !g.bodies().empty()) c = g.bodies()[(size_t)r.i((int)g.bodies().size())].p; const V3 d = r.dir();
@@ -595,10 +596,13 @@ static void testChaos() {
   int kinds = 0; for (int k = 1; k < KIND_COUNT; k++) kinds += seen[k] > 0; std::printf("  a caso: %d gesti diversi su %d, passi mondo/galassia/universo %d/%d/%d, fiumi %d impronte %d alberi %d stormi %d\n", kinds, KIND_COUNT - 1, levels[0], levels[1], levels[2], riv, pr, pl, gu); CHECK(kinds >= 9 || chaosN < 6, "gesti provati %d", kinds); std::remove(path);
 }
 
+#include "test_wonders.inc"
+
 int main(int argc, char** argv) {
   struct { const char* n; void (*f)(); } T[] = {{"mondo", testWorld}, {"presa", testGrab}, {"partita", testPlaythrough}, {"bigbang", testBigBangAndSave}, {"mani", testHandTracking}, {"comfort", testComfort}, {"audio", testAudio},
     {"menu", testMenu}, {"crescita", testGrow}, {"trapianto", testTransplant}, {"clima", testClimate}, {"palmi", testPalms}, {"incrocio", testCross}, {"galassia", testGalaxyLife}, {"nebulosa", testNebula}, {"disegno", testDrawingAndUniverse}, {"vecchi", testOldSaves},
-    {"dasolo", testAlone}, {"mare", testSea}, {"fiumi", testRivers}, {"carezza", testCaress}, {"impronta", testPrint}, {"albero", testSapling}, {"stormi", testFlocks}, {"orecchio", testShell}, {"vuota", testEmptyGalaxy}, {"caso", testChaos}};
+    {"dasolo", testAlone}, {"mare", testSea}, {"fiumi", testRivers}, {"carezza", testCaress}, {"impronta", testPrint}, {"albero", testSapling}, {"stormi", testFlocks}, {"orecchio", testShell}, {"vuota", testEmptyGalaxy}, {"caso", testChaos},
+    {"puntare", testPointing}, {"onde", testWaves}, {"laghi", testLakes}, {"boschi", testWoods}, {"oasi", testOases}, {"cascate", testFalls}, {"galassia2", testGalaxy2}, {"disegno2", testInk2}};
   if (argc > 2) { chaosFrom = (uint32_t)std::atoi(argv[2]); chaosN = 4; }  // test_game caso 100: altri giocatori
   for (auto& t : T) {
     if (argc > 1 && std::strcmp(argv[1], t.n)) continue;

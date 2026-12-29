@@ -71,10 +71,13 @@ void Game::updatePen(float) {
   if (penStar >= (int)c.stars.size()) { penStar = -1; penOn = false; }  // annullato mentre si disegnava: la stella di partenza non c'e' piu'
   auto star = [&](V3 p) {
     int i = starAt(p);
-    if (i < 0 && c.stars.size() < 400) { c.stars.push_back(rot(conj(frame), p - galC)); i = (int)c.stars.size() - 1; audioEvent(SFX_CHIME, audioNote(4 + i % 11), .22f, pan(p)); boom(p, STAR, 10, .10f, .6f, .006f); }
+    if (i < 0 && c.stars.size() < 400) { c.scol.resize(c.stars.size(), 0); c.stars.push_back(rot(conj(frame), p - galC)); c.scol.push_back((uint8_t)penCol); i = (int)c.stars.size() - 1; audioEvent(SFX_CHIME, audioNote(4 + i % 11), .22f, pan(p)); boom(p, STAR, 10, .10f, .6f, .006f); }
     return i;
   };
-  auto link = [&](int a, int b) { if (a < 0 || b < 0 || a == b) return; for (auto& l : c.links) if ((l.first == a && l.second == b) || (l.second == a && l.first == b)) return; c.links.push_back({a, b}); };
+  auto link1 = [&](int a, int b) { if (a < 0 || b < 0 || a == b) return; for (auto& l : c.links) if ((l.first == a && l.second == b) || (l.second == a && l.first == b)) return; c.col.resize(c.links.size(), 0); c.links.push_back({a, b}); c.col.push_back((uint8_t)penCol); };
+  // Lo specchio: ogni stella ha la sua gemella dall'altra parte della galassia.
+  auto twin = [&](int a) { if (a < 0) return -1; V3 q = c.stars[(size_t)a]; if (std::fabs(q.x) < .017f) return a; q.x = -q.x; for (int i = 0; i < (int)c.stars.size(); i++) if (len(c.stars[(size_t)i] - q) < .020f) return i; if (c.stars.size() >= 400) return -1; c.scol.resize(c.stars.size(), 0); c.stars.push_back(q); c.scol.push_back((uint8_t)penCol); boom(inkPos(q), STAR, 10, .10f, .6f, .006f); return (int)c.stars.size() - 1; };
+  auto link = [&](int a, int b) { link1(a, b); if (mirror && a >= 0 && b >= 0) { const int x = twin(a), y = twin(b); link1(x, y); } };
   for (Hand& h : hand) {
     if (!h.active || !h.held || h.kind != K_PEN) continue;
     const V3 p = penAt(h);
@@ -93,19 +96,23 @@ void Game::updatePen(float) {
 
 // L'ultimo tratto, con le stelle rimaste senza legami.
 void Game::undoInk() {
-  Constel& c = ink(); if (c.links.empty()) { if (!c.stars.empty()) c.stars.pop_back(); return; }
-  const std::pair<int, int> e = c.links.back(); c.links.pop_back();
+  Constel& c = ink(); if (c.links.empty()) { if (!c.stars.empty()) c.stars.pop_back(); if (c.scol.size() > c.stars.size()) c.scol.resize(c.stars.size()); return; }
+  const std::pair<int, int> e = c.links.back(); c.links.pop_back(); if (c.col.size() > c.links.size()) c.col.resize(c.links.size());
   while (!c.stars.empty()) { const int k = (int)c.stars.size() - 1; bool used = k != e.first && k != e.second; for (auto& l : c.links) used |= l.first == k || l.second == k; if (used) break; c.stars.pop_back(); }
+  if (c.scol.size() > c.stars.size()) c.scol.resize(c.stars.size());
 }
 
 void Game::drawInk() {
   const float k = smooth(0, 1, gal) * (1 - smooth(0, .9f, uni)); if (k < .02f) return;
   const Constel& c = ink(); const float al = drawing ? 1.f : .80f, z = galView().z;
   auto P = [&](V3 q) { return galView().at(inkPos(q)); }; auto near = [&](V3 p) { return smooth(.10f, .22f, len(p - head)); };  // niente luci addosso agli occhi
-  for (size_t i = 0; i < c.stars.size(); i++) { const V3 p = P(c.stars[i]); const float tw = (.78f + .22f * std::sin(time * 2.1f + i * 1.7f)) * al * k * near(p); point(p, .0150f * z, {1, .93f, .78f}, tw); point(p, .042f * z, ICE, .20f * tw); }
-  for (const auto& l : c.links) if (l.first < (int)c.stars.size() && l.second < (int)c.stars.size()) { const V3 a = P(c.stars[l.first]), b = P(c.stars[l.second]), e = norm(b - a) * std::min(.011f * z, len(b - a) * .3f); line(a + e, b - e, .0017f * z, ICE, .55f * al * k * std::min(near(a), near(b))); }
+  for (size_t i = 0; i < c.stars.size(); i++) { const V3 p = P(c.stars[i]); const float tw = (.78f + .22f * std::sin(time * 2.1f + i * 1.7f)) * al * k * near(p); const int sc = c.starCol(i); const float lit = i < songGlow.size() ? songGlow[i] : 0.f; point(p, .0150f * z * (1 + 1.6f * lit), mix(sc ? INK[sc] : V3{1, .93f, .78f}, {1, 1, 1}, .35f + .4f * lit), tw + lit); point(p, .042f * z * (1 + 1.4f * lit), INK[sc], (.20f + .7f * lit) * tw); }
+  for (size_t i = 0; i < c.links.size(); i++) {
+    const auto& l = c.links[i]; if (l.first >= (int)c.stars.size() || l.second >= (int)c.stars.size()) continue; const V3 a = P(c.stars[l.first]), b = P(c.stars[l.second]), e = norm(b - a) * std::min(.011f * z, len(b - a) * .3f); const float ga = (size_t)l.first < songGlow.size() ? songGlow[(size_t)l.first] : 0.f, gb = (size_t)l.second < songGlow.size() ? songGlow[(size_t)l.second] : 0.f, lit = std::max(ga, gb);
+    line(a + e, b - e, .0024f * z * (1 + .9f * lit), INK[c.linkCol(i)], std::min(1.f, .75f + .5f * lit) * al * k * std::min(near(a), near(b))); if (songLive && std::fabs(ga - gb) > .05f) { const V3 q = mix(ga > gb ? a : b, ga > gb ? b : a, sat((1 - lit) * 1.6f)); point(q, .016f * z, {1, 1, 1}, .9f * k); point(q, .040f * z, INK[c.linkCol(i)], .6f * k); }
+  }
   if (!drawing) return;
-  if (penOn && penStar >= 0 && penStar < (int)c.stars.size()) { line(P(c.stars[penStar]), penNow, .0020f, STAR, .85f); point(penNow, .020f, STAR, .85f); }
+  if (penOn && penStar >= 0 && penStar < (int)c.stars.size()) { const V3 s0 = c.stars[(size_t)penStar]; line(P(s0), penNow, .0020f, INK[penCol], .95f); point(penNow, .020f, INK[penCol], .9f); if (mirror) { V3 m = rot(conj(frame), penNow - galC); m.x = -m.x; const V3 a = P(V3{-s0.x, s0.y, s0.z}), b = P(m); line(a, b, .0020f, INK[penCol], .7f); point(b, .018f, INK[penCol], .7f); } }
   for (const Hand& h : hand) if (h.active && !(h.held && h.kind == K_PEN) && (!in.flat || &h == &hand[1])) { const V3 p = penAt(h); const int s = starAt(p); const V3 q = s >= 0 ? P(c.stars[s]) : p; ring(q, norm(head - q), s >= 0 ? .017f : .009f, .0011f, s >= 0 ? WARM : ICE, s >= 0 ? .95f : .55f, 22); }
 }
 

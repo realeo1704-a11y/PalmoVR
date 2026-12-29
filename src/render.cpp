@@ -22,7 +22,8 @@ uniform vec3 u_star, u_glow;          // colore della stella, luce propria del b
 uniform float u_temp;                 // clima del mondo (0 temperato)
 uniform vec4 u_tide, u_cov[2];        // marea: verso della luna e ampiezza; mani che fanno buio
 // Temperatura in un punto: piu' freddo ai poli e in quota. Identica a localTemp() in game.h.
-float climate(vec3 p, float h){ return u_temp + 0.18 - 0.55 * p.y * p.y - 0.5 * max(0.0, h); }
+uniform vec4 u_oas[4];                // oasi: dove una mano ha scaldato o rinfrescato
+float climate(vec3 p, float h){ float t = u_temp + 0.18 - 0.55 * p.y * p.y - 0.5 * max(0.0, h); for (int i = 0; i < 4; i++) if (u_oas[i].w != 0.0) t += u_oas[i].w * ss(0.34, 0.12, length(p - u_oas[i].xyz)); return t; }
 float coverAt(vec3 n){ return max(u_cov[0].w * ss(0.05, 0.70, dot(n, u_cov[0].xyz)), u_cov[1].w * ss(0.05, 0.70, dot(n, u_cov[1].xyz))); }
 // Ombra del pianeta su un punto qualunque del sistema.
 float planetShadow(vec3 p, vec3 L){
@@ -73,6 +74,7 @@ out vec4 o;
 uniform vec4 u_dip[2];
 // Il mare aperto dalle dita: 0 = acqua, 1 = fondo.
 float openAt(vec3 p){ float o = 0.0; for (int i = 0; i < 2; i++) if (u_dip[i].w > 0.004) { vec3 e = p - u_dip[i].xyz; float a = length(e) * (1.0 + 0.05 * sin(e.x * 60.0 + e.z * 47.0 + float(i) * 2.0)); o = max(o, ss(u_dip[i].w, u_dip[i].w * 0.74, a)); } return o; }
+uniform vec4 u_rip[4]; uniform float u_rk[4];
 float hash(vec3 p){ return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
 void main(){
   vec3 V = normalize(u_eye - v_w), L = u_sun - v_w; float d = length(L); L /= d;
@@ -113,10 +115,14 @@ void main(){
     col += vec3(0.75, 0.90, 1.35) * life * moonlit * max(night, cov) * step(0.955, hash(floor(v_p * 95.0) + 5.0)) * 1.1;
     col += vec3(1.0, 0.28, 0.05) * burn * burn * ss(0.55, 1.0, g) * (0.7 + 0.3 * sin(u_time * 5.0 + g * 40.0));
     col += vec3(1.0, 0.62, 0.22) * glow * night * 0.55;
+    for (int i = 0; i < 4; i++) if (u_rk[i] < 0.0) { float a = length(v_p - u_rip[i].xyz), f = u_rip[i].w * 0.62, w = (a - f) / 0.075; col += mix(u_glow, vec3(1.0, 0.86, 0.45), 0.45) * (0.25 + life) * exp(-w * w) * -u_rk[i] * exp(-u_rip[i].w * 0.55) * 1.5; }   // l'onda di luce
+    float dawn = (up - 0.10) / 0.15, mist = ss(0.28, 0.03, v_h) * exp(-dawn * dawn) * ss(0.34, 0.70, vn(v_p * 6.5 + vec3(u_time * 0.035, 0.0, u_time * 0.02))) * ss(0.15, 0.5, u_life) * (1.0 - cov);
+    col = mix(col, vec3(0.94, 0.90, 0.98) * (0.34 + 0.80 * min(att, 1.2) * ss(-0.14, 0.20, up)) * u_star, mist * 0.50);                                                          // nebbia nelle valli, all'alba e al tramonto
   } else {
     vec3 q = v_p * 26.0; float t = u_time * 0.9;
     vec3 w = vec3(sin(q.y * 1.3 + t) + sin(q.z * 2.1 - t * 1.3), sin(q.z * 1.1 - t * 0.8) + sin(q.x * 1.9 + t), sin(q.x * 1.4 + t * 1.1) + sin(q.y * 2.3 - t));
-    vec3 N = normalize(v_n + mat3(u_model) * w / u_R * 0.013);
+    vec3 N = normalize(v_n + mat3(u_model) * w / u_R * 0.013); float crest = 0.0;
+    for (int i = 0; i < 4; i++) if (u_rk[i] > 0.0) { vec3 e = v_p - u_rip[i].xyz; float a = length(e), f = u_rip[i].w * 0.26, z = (a - f) / (0.045 + 0.03 * u_rip[i].w), k = exp(-z * z) * u_rk[i] * exp(-u_rip[i].w * 0.75), s = sin((a - f) * 105.0); N = normalize(N + mat3(u_model) * (e / max(a, 1e-4)) / u_R * s * k * 0.9); crest += k * ss(0.35, 1.0, s); }  // cerchi sull'acqua
     float depth = ss(0.0, 0.42, -v_h);
     vec3 base = mix(u_shallow, u_deep, depth);
     base = mix(vec3(dot(base, vec3(0.33))) * vec3(0.80, 0.86, 0.95), base, 0.45 + 0.55 * u_life);
@@ -134,6 +140,7 @@ void main(){
     col += u_glow * u_life * max(night * 0.06, cov) * ss(0.62, 0.86, vn(v_p * 13.0 + vec3(0.0, u_time * 0.05, 0.0))) * (1.0 - depth) * 0.9;  // plancton
     col += SUNCOL * spec * shade * min(att, 1.3) * ss(-0.05, 0.1, up);
     col += u_atmo * fres * (0.05 + 0.35 * dif * shade);
+    col += (SUNCOL * dif * shade * min(att, 1.2) * 0.55 + u_glow * night * 0.35 + 0.05) * min(crest, 1.2);
     float foam = ss(0.80, 1.0, sin(v_h * 95.0 + u_time * 1.4 + hash(floor(v_p * 14.0)) * 2.0)) * (1.0 - ss(0.0, 0.10, -v_h));
     foam = max(foam * 0.55, 1.0 - ss(0.0, 0.012, -v_h)) * (1.0 - ice);
     col = mix(col, vec3(0.9) * (SUNCOL * dif * shade * att * 0.75 + ambient(N)), foam * 0.65);
@@ -224,9 +231,14 @@ static const char* WATER_FS = R"(
 in vec3 v_w, v_n, v_c; in vec4 v_u; out vec4 o;
 void main(){
   float s = v_u.y, x = v_u.x, fall = v_u.z;
-  if (abs(s) > 0.80 + 0.20 * vn(vec3(x * 60.0, s > 0.0 ? 3.0 : 8.0, 1.0))) discard;
+  if (v_u.w < 1.5 && abs(s) > 0.80 + 0.20 * vn(vec3(x * 60.0, s > 0.0 ? 3.0 : 8.0, 1.0))) discard;
   vec3 N = normalize(v_n), V = normalize(u_eye - v_w), L = u_sun - v_w; float d = length(L); L /= d;
   float dif = ss(-0.12, 0.55, dot(N, L)), att = clamp(u_sunK * u_sunK / (d * d), 0.0, 1.7);
+  if (v_u.w > 1.5) {   // un lago: acqua ferma, che specchia il cielo
+    float w1 = vn(v_w * 260.0 + vec3(u_time * 0.5, 0.0, -u_time * 0.4)), r = abs(s); vec3 H2 = normalize(L + V), N2 = normalize(N + (vec3(w1, vn(v_w * 230.0 - u_time * 0.4), 0.5) - 0.5) * 0.22);
+    vec3 cc = mix(v_c * 0.62, v_c * 1.12, ss(0.45, 1.0, r)) * (SUNCOL * dif * att + ambient(N) * 1.5); cc += u_atmo * pow(1.0 - max(0.0, dot(N, V)), 3.0) * 0.5 * (0.2 + dif) + SUNCOL * pow(max(0.0, dot(N2, H2)), 90.0) * dif * 0.9 + u_glow * (1.0 - dif) * 0.06;
+    cc = mix(cc, vec3(0.9) * (SUNCOL * dif * att * 0.7 + ambient(N)), ss(0.90, 0.99, r) * 0.55); o = vec4(tone(cc), 1.0); return;
+  }
   float a = vn(vec3(s * 1.8, x * 46.0 - u_time * 2.4, 1.0)), b = vn(vec3(s * 3.4 + 5.0, x * 95.0 - u_time * (4.0 + 6.0 * fall), 4.0));
   vec3 base = v_c * (0.72 + 0.62 * a);
   float foam = max(fall * ss(0.28, 0.62, b), ss(0.45, 0.95, abs(s)) * ss(0.52, 0.80, b) * 0.6);
@@ -296,6 +308,10 @@ void main(){
     float x = (r - 0.56) / 0.43, bnd = 0.35 + 0.65 * vn(vec3(r * 46.0, v_b.w, 0.0)); bnd *= ss(0.0, 0.08, x) * ss(1.0, 0.88, x) * (1.0 - 0.85 * ss(0.035, 0.0, abs(x - 0.62)));
     vec3 L = normalize(u_sun - v_w), oc = v_o.xyz - v_w; float t = dot(oc, L), sh = t > 0.0 ? ss(0.42, 0.50, length(oc - L * t) / v_o.w) : 1.0; float att = clamp(u_sunK * u_sunK / dot(u_sun - v_w, u_sun - v_w), 0.25, 1.4);
     vec3 c = mix(v_a.rgb, v_b.rgb, vn(vec3(r * 21.0, 3.0, v_b.w))) * (0.16 + 1.15 * sh * att); float al = bnd * v_a.w; o = vec4(tone(c) * al, al);
+  } else if (st == 3) { // arcobaleno
+    if (r > 0.995 || r < 0.74) discard; float x = (r - 0.74) / 0.255, y = sin(a);
+    vec3 c = clamp(vec3(1.5 - abs(4.0 * (1.0 - x) - 0.4), 1.5 - abs(4.0 * (1.0 - x) - 1.8), 1.6 - abs(4.0 * (1.0 - x) - 3.1)), 0.0, 1.0); c.r += 0.45 * ss(0.10, 0.0, x);
+    float k = ss(0.0, 0.16, x) * ss(1.0, 0.84, x) * ss(0.02, 0.50, y) * v_a.w; o = vec4(c * k * 0.85, k * 0.10);
   } else {              // disco di accrescimento
     if (r > 0.99 || r < 0.20) discard;
     // Il centro gira piu' in fretta del bordo: due disegni sfasati si danno il cambio prima di attorcigliarsi troppo.
@@ -361,9 +377,9 @@ layout(location=0) in vec2 a_q; uniform vec4 u_tan; uniform mat3 u_rot; out vec3
 void main(){ vec2 t = a_q * 0.5 + 0.5; v_d = u_rot * vec3(mix(u_tan.x, u_tan.y, t.x), mix(u_tan.z, u_tan.w, t.y), -1.0); gl_Position = vec4(a_q, 0.99999, 1.0); })";
 
 static const char* SKY_FS = R"(
-in vec3 v_d; uniform samplerCube u_sky; uniform float u_room, u_flash; out vec4 o;
+in vec3 v_d; uniform samplerCube u_sky; uniform float u_room, u_flash; uniform vec4 u_tint; out vec4 o;
 void main(){
-  vec3 c = texture(u_sky, v_d).rgb;
+  vec3 c = texture(u_sky, v_d).rgb; c = mix(c, u_tint.rgb * dot(c, vec3(0.45, 0.35, 0.40)) * 1.9, u_tint.w);
   float dn = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
   c = max(vec3(0.0), c + dn * 0.0012) + vec3(1.0, 0.93, 0.85) * u_flash * 0.9;
   float k = 1.0 - u_room; o = vec4(min(c, vec3(1.0)) * k + vec3(1.0, 0.93, 0.85) * u_flash * u_room * 0.5, k);
@@ -500,6 +516,8 @@ void skin(Prog& p, const PlanetSkin& k) {
   glUniform4f(p.u("u_tide"), k.tide.x, k.tide.y, k.tide.z, k.tideAmp);
   const float c[8] = {k.cov[0].x, k.cov[0].y, k.cov[0].z, k.covK[0], k.cov[1].x, k.cov[1].y, k.cov[1].z, k.covK[1]};
   glUniform4fv(p.u("u_cov"), 2, c);
+  float o[16]; for (int i = 0; i < 4; i++) { o[i * 4] = k.oasis[i].x; o[i * 4 + 1] = k.oasis[i].y; o[i * 4 + 2] = k.oasis[i].z; o[i * 4 + 3] = k.oasisK[i]; }
+  glUniform4fv(p.u("u_oas"), 4, o);
 }
 
 void drawInst(int space) {
@@ -637,6 +655,8 @@ void rendererDraw(const DrawList& d, const M4& view, const M4& proj, V3 eye) {
   common(pPlanet, d, vp, eye);
   const float dip[8] = {d.dip[0].x, d.dip[0].y, d.dip[0].z, d.dipR[0], d.dip[1].x, d.dip[1].y, d.dip[1].z, d.dipR[1]}, none[12] = {0};
   glUniform4fv(pPlanet.u("u_dip"), 2, dip);
+  float rp[16]; for (int i = 0; i < 4; i++) { rp[i * 4] = d.rip[i].x; rp[i * 4 + 1] = d.rip[i].y; rp[i * 4 + 2] = d.rip[i].z; rp[i * 4 + 3] = d.ripT[i]; }
+  glUniform4fv(pPlanet.u("u_rip"), 4, rp); glUniform1fv(pPlanet.u("u_rk"), 4, d.ripK);
   auto planet = [&](const PlanetSkin& k, const M4& model, GLuint geo, GLuint dyn, GLuint ibo, GLsizei n) {
     skin(pPlanet, k);
     pPlanet.m4("u_model", model);
@@ -648,7 +668,7 @@ void rendererDraw(const DrawList& d, const M4& view, const M4& proj, V3 eye) {
     glDrawElements(GL_TRIANGLES, n, GL_UNSIGNED_INT, nullptr);
   };
   if (d.showMain) planet(d.skin, d.planetM, planetVbo, planetDyn, planetIbo, planetIdx);
-  if (!d.minis.empty()) { glUniform4fv(pPlanet.u("u_cloud"), 3, none); glUniform4fv(pPlanet.u("u_dip"), 2, none); }  // ombre delle nuvole e mare aperto sono solo del mondo in mano
+  if (!d.minis.empty()) { glUniform4fv(pPlanet.u("u_cloud"), 3, none); glUniform4fv(pPlanet.u("u_dip"), 2, none); glUniform1fv(pPlanet.u("u_rk"), 4, none); }  // ombre delle nuvole e mare aperto sono solo del mondo in mano
   for (const Mini& m : d.minis) { pPlanet.v3("u_C", m.C); pPlanet.f("u_R", m.R); planet(m.skin, m.model, miniGeo[m.slot], miniDyn[m.slot], miniIbo, miniIdx); }
   attrOff(2);
 
@@ -690,7 +710,7 @@ void rendererDraw(const DrawList& d, const M4& view, const M4& proj, V3 eye) {
   glUniform4f(pSky.u("u_tan"), (p[8] - 1) / p[0], (p[8] + 1) / p[0], (p[9] - 1) / p[5], (p[9] + 1) / p[5]);
   const float r3[9] = {view.m[0], view.m[4], view.m[8], view.m[1], view.m[5], view.m[9], view.m[2], view.m[6], view.m[10]};
   glUniformMatrix3fv(pSky.u("u_rot"), 1, GL_FALSE, r3);
-  pSky.f("u_room", d.room); pSky.f("u_flash", d.flash);
+  pSky.f("u_room", d.room); pSky.f("u_flash", d.flash); glUniform4f(pSky.u("u_tint"), d.skyTint.x, d.skyTint.y, d.skyTint.z, d.skyK);
   glActiveTexture(GL_TEXTURE0);
   glBindTexture(GL_TEXTURE_CUBE_MAP, skyTex);
   glUniform1i(pSky.u("u_sky"), 0);

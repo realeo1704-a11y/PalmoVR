@@ -48,10 +48,16 @@ enum Kind { K_NONE, K_PLANET, K_SUN, K_MOON, K_CLOUD, K_METEOR,
             K_TUFT,    // il pizzico di bosco tra le dita
             K_BODY, K_DUST, K_TIME, K_VOID, K_GAS, K_PEN, K_GALAXY, K_NEWGAL,
             K_SAPLING, // l'albero cresciuto nel palmo, preso con l'altra mano
+            K_INK,     // una stella disegnata, spostata col pugno
             KIND_COUNT };
 // Si sale e si scende con lo stesso gesto: due mani che schiacciano o allargano.
 enum Level { WORLD, GALAXY, UNIVERSE };
-enum Button { B_WORLD, B_GALAXY, B_UNIVERSE, B_ROOM, B_DRAW, B_GAS, B_CENTER, B_GUIDE, B_UNDO, B_CLEAR, B_DONE, BUTTON_COUNT };
+enum Button { B_WORLD, B_GALAXY, B_UNIVERSE, B_ROOM, B_DRAW, B_GAS, B_CENTER, B_GUIDE, B_UNDO, B_CLEAR, B_DONE,
+              B_MORE, B_BACK, B_PWORLDS, B_PARADE, B_COLOR, B_MIRROR, B_MUSIC, B_VOLUME, B_SKY, B_HANDS, B_LEFTY, B_CALM, B_SCORE, B_NAME, B_TAKEBACK, BUTTON_COUNT };  // da 100 in su: i mondi mostrati nel palmo
+// Le cinquanta novita' della 0.1.5. I posti sono nel salvataggio: non vanno spostati.
+enum Found { F_RIPPLE, F_BOATS, F_SPLASH, F_WHALE, F_DOLPHIN, F_LAKE, F_LILY, F_JELLY, F_PLANKTON, F_FALLBOW, F_WILLOW, F_BAOBAB, F_BAMBOO, F_SUNFLOWER, F_LAVENDER, F_RING, F_PETALS, F_KIDS, F_DEER, F_PERCH,
+             F_SPRINKLE, F_WAVE, F_HUG, F_THAW, F_SHADE, F_AURORA, F_MIST, F_RAINBOW, F_NEARSOUND, F_BANDS, F_CARD, F_PARADE, F_TURNGAL, F_MOONWOOD, F_FLARE, F_PALMWORLDS, F_NAME,
+             F_INKCOL, F_MIRROR, F_INKSONG, F_INKMOVE, F_MUSIC, F_SKY, F_HANDS, F_STARROOM, F_LEFTY, F_SCORE, F_UNDO, F_VOLUME, F_CALM, FOUND_COUNT };
 
 // Cio' che rende diverso un mondo da un altro, e che si mescola quando due mondi si uniscono.
 struct Genes { int32_t pal = 0; float leaf = 0, sea = 0; int32_t flora = 0; float glow = .47f; int32_t ring = 0; };
@@ -60,7 +66,10 @@ struct MTree { int cell; float size, rot, thr, g; uint8_t type; };
 struct VillageSeed { int32_t cell, target, light; };
 struct River { std::vector<V3> p; bool done = false; };                       // dalla sorgente al mare, in coordinate pianeta
 struct Print { std::vector<V3> p; float g = 0, hue = 0; };                    // l'impronta di una mano, fatta di fiori
-struct Plant { V3 n; int32_t type = 0; float rot = 0, size = 1, g = 0, hue = 0; };  // un albero cresciuto in un palmo
+struct Lake { V3 n; float r = .06f, h = .02f; };                              // un lago: centro, raggio, quota dell'acqua
+struct Ring { std::vector<V3> p; float g = 0; };                              // un cerchio di funghi
+struct Oasis { V3 n; float k = 0; };                                          // > 0 scaldata, < 0 rinfrescata
+struct Plant { V3 n; int32_t type = 0; float rot = 0, size = 1, g = 0, hue = 0, kids = 0; };  // un albero cresciuto in un palmo
 struct World {
   uint32_t seed = 1; Genes g; std::string name;
   float temp = 0, life = 0, giant = 0, age = 0; int giantCell = -1, giantType = 0;
@@ -71,6 +80,8 @@ struct World {
   std::vector<VillageSeed> vill; uint32_t milestones = 0; bool complete = false, met = false;
   // Cio' che ci hanno lasciato le mani
   std::vector<River> rivers; std::vector<Print> prints; std::vector<Plant> plants; std::vector<WaterV> rib; bool newRib = true;
+  std::vector<Lake> lakes; std::vector<Ring> rings; std::vector<Oasis> oases; std::vector<uint8_t> order;
+  float moonGreen = 0; V3 moonCol{.3f, .6f, .3f}; uint32_t nameSeed = 0;   // la luna piantata, il nome scelto
 };
 typedef std::shared_ptr<World> WorldP;
 enum BodyType { B_PLANET, B_STAR, B_HOLE, B_PULSAR, B_DUST, B_MOON };
@@ -80,7 +91,8 @@ struct Body {
 };
 struct Vine { uint32_t a, b; float g; };
 struct Seed { V3 p, v; uint32_t to; Genes g; float t; };
-struct Constel { std::vector<V3> stars; std::vector<std::pair<int, int>> links; };  // punti dentro la galassia: rispetto a galC e frame
+struct Constel { std::vector<V3> stars; std::vector<std::pair<int, int>> links; std::vector<uint8_t> scol, col;  // colori di stelle e tratti
+  int starCol(size_t i) const { return i < scol.size() ? scol[i] % 6 : 0; } int linkCol(size_t i) const { return i < col.size() ? col[i] % 6 : 0; } };  // punti dentro la galassia: rispetto a galC e frame
 struct Galaxy { uint32_t id = 0; std::string name; float hue = 0; std::vector<Body> bodies; std::vector<Vine> vines; Constel ink; V3 p, v; float spin = 0, show = 1; };
 struct GalView { V3 c, piv; float z; V3 at(V3 p) const { return piv + (p - c) * z; } };  // la galassia come la si vede mentre si stringe
 struct Gas { V3 p, v, c; float s, ph; };
@@ -110,7 +122,14 @@ struct Hand {
 };
 
 struct Touch { bool on = false; V3 p, n; float alt = 9, speed = 0; int cell = 0; };  // un dito che sfiora il mondo in mano: punto (mondo), verso (pianeta), quota in metri
-struct Bird { V3 p, v; float ph = 0; };
+struct Bird { V3 p, v; float ph = 0, sit = 0; };
+struct Ripple { V3 n; float t = 0, k = 1; };
+struct Leap { V3 n, dir; float t = 0; };
+struct Glow { V3 n; float t = 0, k = 1; };
+struct Petal { V3 p, v, c; float t = 0, ph = 0; };
+struct Deer { V3 n, dir; float turn = 0, ph = 0, run = 0; };
+struct Field { V3 n; std::vector<V3> p; int type = 0; };
+struct Tap { bool down = false; float t = 0, gap = 9, cool = 0; V3 n, last; };
 struct Fish { V3 n, dir; float turn = 0, ph = 0; };
 struct Cell { V3 n; float h = 0, m = 0, life = 0, sun = 0, scorch = 0, glow = 0; };
 struct Site { V3 n; int cell; float r; uint8_t type, base; bool blossom, blocked; float thr, rot, size, g, v; V3 tint; };
@@ -118,7 +137,7 @@ struct House { V3 n; float r, rot, g, size; uint8_t type; V3 tint; };
 struct Village { int cell; V3 n; int target; float timer; bool lighthouse; std::vector<House> houses; };
 struct Cloud { V3 p; float water = 1, rain = 0, phase = 0; Q q; };
 struct Meteor { int state = 0; V3 p, v; float t = 0, size = .12f; Q q; V3 axis; };  // 0 libera, 1 in caduta, 2 in mano, 3 lanciata via
-struct Boat { V3 n, dir; float turn; V3 tint; };
+struct Boat { V3 n, dir; float turn; V3 tint; float rock = 0; };
 struct Whale { bool on = false; V3 n, dir; float t = 0, wait = 0; bool splashed = false; };
 struct Balloon { V3 n; V3 drift; float alt, t; V3 tint; };
 struct Particle { V3 p, v; V3 c; float life, max, size; int kind; };  // 0 libera, 1 cade sul pianeta, 2 goccia di pioggia
@@ -199,6 +218,17 @@ class Game {
   float still[2] = {0, 0};                              // da quanto la mano e' ferma
   float sprout = 0, closeK = 0, shellK = 0;             // albero nel palmo destro; viso vicino; mondo all'orecchio
   V3 saplingTop() const;
+  // wonders.cpp e choices.cpp: le novita' della 0.1.5
+  uint64_t found = 0; int foundCount() const; bool mark(int f, bool quiet = false); static const char* howTo(int f);
+  std::vector<Ripple> ripples; std::vector<Leap> leaps; std::vector<Glow> plank; std::vector<Petal> petals; std::vector<Deer> deer; std::vector<Field> field;
+  float hug = 0, parade = 0, scoreT = 0, flareT = 0, lilyT = 0; bool perch[2] = {false, false};
+  int mood = 0, skyPick = 0, handPick = 0, volume = 0, penCol = 0; bool lefty = false, calm = false, starry = false, mirror = false, palmWorlds = false, menuMore = false, songLive = false;
+  std::vector<float> songGlow; std::vector<uint32_t> palmIds;
+  int treeHand() const { return lefty && !in.flat ? 0 : 1; } int menuHand() const { return 1 - treeHand(); }
+  float fallMax() const { float b = 0; for (const WaterV& w : rib) if (w.a < 1.5f) b = std::max(b, w.fall); return b; }
+  int fallCell() const { float b = 0; V3 p{0, 1, 0}; for (const WaterV& w : rib) if (w.a < 1.5f && w.fall > b) { b = w.fall; p = w.n; } return b > 0 ? nearest(p) : -1; }  // dove un fiume cade di piu'
+  int siteOf(int type) const { int c = -1; float b = -9; for (const Site& s : sites) if (s.type == type && s.g > .5f) { int n = 0; for (const Site& o : sites) n += o.type == type && o.g > .5f && dot(o.n, s.n) > .985f; const float k = n + dot(rot(pq, s.n), toHead); if (k > b) { b = k; c = s.cell; } } return c; }
+  void visitWorld(uint32_t id); float tempAt(V3 p, const Body** by = nullptr, float* lum = nullptr) const; void turnGalaxy(float a); bool takeBack(); void tapAt(V3 n, int s); float darkAt(V3 n) const; static float oasisAt(const World& w, V3 n); static bool inLake(const World& w, V3 n, float more); void digMini(World& w, const Lake& l);
   bool plantTree(WRef r, V3 n, float grown, float hu);
   float surf(V3 n, int cell) const;                     // raggio esatto del terreno in una direzione
   V3 seatPos(V3 l) const { return seat + rot(frame, l); }
@@ -313,13 +343,18 @@ class Game {
   std::vector<int> toSea, bank, route; int routeAt = 0; std::vector<WaterV> rib; bool ribNew = true; ShellSound shellV{};
   float reefT = 0, bankT = 0, springT[2] = {0, 0}, streamGo = 0, streamLen = 0, streamWait = 0, caressT = 0, printT[2] = {0, 0}, palmT = 0, sproutHue = 0, sproutLost = 0, leadT = 0, closeT = 0, shellSide = 1, shellT = 0, heartT = 0, heart2 = 0, guestT = 0, guestWait = 0, guestAge = 0;
   V3 streamN, streamDir; int streamCell = 0, streamHand = 0, guestHand = 0; uint32_t guestFrom = 0; Genes guestG;
+  // wonders.cpp, choices.cpp
+  void updateWonders(float dt); void loadWonders(); void drawWonders(); void updateRipples(float dt); void updateSeaLife(float dt); void updateLakes(float dt); void updateRings(float dt); void updatePetals(float dt); void updateDeer(float dt); void updateHug(float dt); void noteOrder(); void rebuildLand(); void refreshBias();
+  void ripple(V3 n, float k); void sowSpot(V3 n, float radius, float most); void digHome(const Lake& l); void settleLake(const Lake& l); void willows(); void fields(); V3 kidN(const Plant& p, int i) const; void oasisUnder(World& w, V3 n, float t, float dt, bool here);
+  void choose(int id); void applyChoices(); void updateChoices(float dt); void drawChoices(); void drawGreenMoon(V3 p, float r, float g, V3 col); std::vector<uint32_t> palmList() const; V3 handColor() const;
+  std::vector<float> bias, songAt; Tap tap[2]; std::vector<V3> path1[2]; V3 dragN[2], dragDir[2]; float dragT[2] = {0, 0}, lakeT[2] = {0, 0}, lakeStep = 0, lakeRoom = 9, pathOff[2] = {0, 0}, perchT[2] = {0, 0}, hugBeat = 0, songT = 0, songWait = 0, voidA = 0, voidTurn = 0; int lakeHand = -1, scoreAt = 0; uint32_t flareAt = 0; const World* orderW = nullptr; size_t orderN[6] = {0};
   // comuni
   void updateExtras(float dt);
   void drawExtras();
   void openPortal(V3 p, float r, V3 a, V3 b, float life);
   void spark(V3 p, V3 v, V3 c, float life, float size, int kind = 0) { if (sparks.size() < 1500) sparks.push_back({p, v, c, life, life, size, kind}); }
   void boom(V3 p, V3 c, int n, float speed, float life, float size) { for (int i = 0; i < n; i++) spark(p, rng.dir() * (speed * rng.f(.3f, 1.f)), mix(c, {1, 1, 1}, rng.f(0, .4f)), life * rng.f(.5f, 1.f), size * rng.f(.5f, 1.f)); }
-  void popup(V3 p, const std::string& s, V3 c, float size = .024f) { if (pops.size() < 12) pops.push_back({p, s, 0, c, size}); }
+  void popup(V3 p, const std::string& s, V3 c, float size = .024f) { if (pops.size() < 12 && !calm) pops.push_back({p, s, 0, c, size}); }
   void label(const std::string& s, V3 p, float size, V3 c, float al) { const V3 n = norm(head - p), rt = norm(cross({0, 1, 0}, n)); drawText(s, p, rt, cross(n, rt), size, 1, al, c); }
   void prop(MeshId m, V3 p, V3 x, V3 y, V3 z, V3 tint, float emis = 0) { Inst i = makeInst(p, x, y, z, tint, emis); i.e[3] = -1; draw.world[m].push_back(i); }
   bool teachOnce(unsigned bit) { if (learned & (1u << bit)) return false; learned |= 1u << bit; return true; }

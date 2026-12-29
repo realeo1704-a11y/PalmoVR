@@ -348,7 +348,7 @@ void sendHaptics(Game& g) {
 
 // Diario nel log per la messa a punto sul visore: quando le mani si vedono, cosa prendono e cosa mancano.
 void writeDiary(const Game& g, const FrameInput& in, XrDuration period) {
-  static const char* const KIND[] = {"niente", "pianeta", "sole", "luna", "nuvola", "meteora", "superficie", "pizzico di bosco", "mondo della galassia", "mondo nuovo", "tempo", "galassia tra i pugni", "gas", "penna", "galassia", "galassia nuova", "albero"};
+  static const char* const KIND[] = {"niente", "pianeta", "sole", "luna", "nuvola", "meteora", "superficie", "pizzico di bosco", "mondo della galassia", "mondo nuovo", "tempo", "galassia tra i pugni", "gas", "penna", "galassia", "galassia nuova", "albero", "stella disegnata"};
   static_assert(sizeof KIND / sizeof *KIND == KIND_COUNT, "aggiorna i nomi");
   static const char* const LEVEL[] = {"mondo", "galassia", "universo"};
   static int level = WORLD; static bool menu = false, pen = false;
@@ -381,6 +381,7 @@ void writeDiary(const Game& g, const FrameInput& in, XrDuration period) {
   if (pen != g.drawing) { pen = g.drawing; diary("disegno: %s, %d stelle, %d tratti", pen ? "inizio" : "fine", (int)g.ink().stars.size(), (int)g.ink().links.size()); }
   if (level != g.level) { level = g.level; diary("livello: %s", LEVEL[level]); }
   if (menu != (g.menuK > .5f)) { menu = !menu; diary("pulsanti nel palmo: %s", menu ? "aperti" : "chiusi"); }
+  static uint64_t lastF = ~0ull; if (lastF == ~0ull) lastF = g.found; if (g.found != lastF) { for (int i = 0; i < FOUND_COUNT; i++) if ((g.found & ~lastF) >> i & 1) diary("scoperta %d (%s), %d su %d", i, Game::howTo(i), g.foundCount(), (int)FOUND_COUNT); lastF = g.found; }
   if (g.home) {  // la natura che risponde: cosa riconosce davvero
     static const char* const WHAT[] = {"mare aperto", "fiume", "impronta", "albero nel palmo", "albero piantato", "vicinissimo", "all'orecchio", "stormo in viaggio"}; static float last[8] = {0};
     const float now2[8] = {std::max(g.dipK[0], g.dipK[1]) > .5f ? 1.f : 0.f, (float)g.home->rivers.size(), (float)g.home->prints.size(), g.sprout > 0 ? 1.f : 0.f, (float)g.home->plants.size(), g.closeK > .5f ? 1.f : 0.f, g.shellK > .4f ? 1.f : 0.f, g.guests.empty() ? 0.f : 1.f};

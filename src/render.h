@@ -8,14 +8,15 @@
 
 enum MeshId { M_CONIFER, M_ROUND, M_PALM, M_HOUSE, M_LIGHTHOUSE, M_BOAT, M_WHALE, M_BALLOON, M_ROCKET, M_BALL, M_ROCK,
               M_CACTUS, M_MUSH, M_CRYST, M_SPIRA, M_GIANT, M_BLOOM, M_PUFF, M_STICK,
-              M_FLOWER, M_LILY, M_FERN, M_GRASS, M_CORAL, M_ALGA, M_WING, M_FISH, MESH_COUNT };
+              M_FLOWER, M_LILY, M_FERN, M_GRASS, M_CORAL, M_ALGA, M_WING, M_FISH,
+              M_WILLOW, M_BAOBAB, M_BAMBOO, M_SUNFLOWER, M_LAVENDER, M_JELLY, M_DEER, M_DOLPHIN, M_PETAL, MESH_COUNT };
 
 struct GPoint { V3 p; float size; float r, g, b, a; };                 // alone luminoso
 struct GLine { V3 p0; float w0; V3 p1; float w1; float r, g, b, a; };     // segmento luminoso
 // Istanza di mesh: matrice 3x4 per righe, tinta, extra (x = emissione, y = morbidezza, z = desaturazione, w = 1..3 nuvola, -1 oggetto in mano).
 struct Inst { float m[12]; float c[4]; float e[4]; };
 
-enum DiscStyle { D_PORTAL, D_RINGS, D_VORTEX };
+enum DiscStyle { D_PORTAL, D_RINGS, D_VORTEX, D_RAINBOW };
 struct Disc { V3 p; float r; V3 n; float style; V3 a; float open; V3 b; float seed; bool soft() const { return style != D_PORTAL; } };
 
 struct Palette { V3 soil, rock, grass, lush, deep, shallow, atmo; };
@@ -26,9 +27,10 @@ struct PlanetSkin {
   float temp = 0, life = 0, tideAmp = 0;
   V3 glow{.2f, .8f, .7f}, tide{0, 1, 0}, cov[2];  // tide in coordinate pianeta, cov in coordinate mondo
   float covK[2] = {0, 0};
+  V3 oasis[4]; float oasisK[4] = {0, 0, 0, 0};  // punti scaldati (> 0) o rinfrescati (< 0) da una mano, in coordinate pianeta
 };
 constexpr int MINI_SLOTS = 40;
-// Acqua dei fiumi: un nastro posato sul terreno, in coordinate mondo. u = lungo il corso, s = da una riva all'altra (-1..1), fall = cascata.
+// Acqua dei fiumi: un nastro posato sul terreno, in coordinate mondo. u = lungo il corso, s = da una riva all'altra (-1..1), fall = cascata, a = 1 fiume, 2 lago.
 struct WaterV { V3 p, n; float u, s, fall, a; V3 c; };
 // Un mondo piccolo della galassia: stessa pelle, terre a 2562 punti (i primi dell'icosfera grande).
 struct Mini { int slot; V3 C; float R; M4 model; PlanetSkin skin; const float* geo; const uint8_t* dyn; bool *newGeo, *newDyn; };  // restano veri finche' il renderer non li ha caricati davvero
@@ -55,6 +57,8 @@ struct DrawList {
   V3 starCol{1, 1, 1};
   float time = 0, room = 0, flash = 0;
   V3 dip[2]; float dipR[2] = {0, 0};         // dove le dita aprono il mare: verso (pianeta) e raggio
+  V3 rip[4]; float ripT[4] = {0, 0, 0, 0}, ripK[4] = {0, 0, 0, 0};  // cerchi che si allargano: verso (pianeta), eta', forza (> 0 onda nel mare, < 0 luce nel bosco)
+  V3 skyTint{1, 1, 1}; float skyK = 0;       // colore del cosmo scelto da chi gioca
   V3 touch[4]; float touchK[4] = {0, 0, 0, 0};  // dita che sfiorano il bosco: punto (mondo) e forza
   const float* geo = nullptr;    // NV * (nx,ny,nz,h)
   bool geoDirty = false;

@@ -3,6 +3,7 @@
 #include <emscripten/html5.h>
 
 #include <cstdio>
+#include <new>
 #include <vector>
 
 #include "audio.h"
@@ -25,6 +26,7 @@ static void frame() {
   inp.wheel = 0;
 }
 
+extern float flatHalf, flatAlpha;
 extern "C" {
 EMSCRIPTEN_KEEPALIVE void web_pointer(float x, float y, int down) { inp.x = x; inp.y = y; inp.down = down != 0; }
 EMSCRIPTEN_KEEPALIVE void web_wheel(float d) { inp.wheel += d; }
@@ -88,8 +90,52 @@ EMSCRIPTEN_KEEPALIVE void dbg_plant(int cell, float hue, float grown) { WRef r; 
 EMSCRIPTEN_KEEPALIVE void dbg_turn(int cell, float x, float y) { game.pq = normq(fromTo(rot(game.pq, game.cells[cell].n), norm(game.toHead + V3{x, y, 0})) * game.pq); game.planetAng = {}; }
 EMSCRIPTEN_KEEPALIVE int dbg_river(int k) { if (game.home->rivers.empty()) return -1; const River& r = game.home->rivers.back(); return k < 0 ? (int)r.p.size() : game.nearest(r.p[(size_t)std::min<int>(k, (int)r.p.size() - 1)]); }
 EMSCRIPTEN_KEEPALIVE void dbg_print(int cell) { Print p; p.g = 1; p.hue = .1f; const V3 n = game.cells[cell].n; for (int i = 0; i < 26; i++) p.p.push_back(norm(n + V3{.10f * std::sin(i * 2.4f), .06f * std::cos(i * 1.7f), .10f * std::cos(i * 2.4f)})); game.home->prints.push_back(p); }
+// Regia: una mano nuda posata dove si vuole, come nelle prove. a = palmo, n = verso del palmo, f = verso delle dita; tip = 1: "a" e' la punta dell'indice.
+EMSCRIPTEN_KEEPALIVE void dbg_bare(int s, float ax, float ay, float az, float nx, float ny, float nz, float fx, float fy, float fz, float pinch, float fist, int tip, float curl) {
+  HandInput& h = vr.hand[s]; h = HandInput{}; h.active = h.joints = true; V3 n = norm(V3{nx, ny, nz}), f{fx, fy, fz}; f = norm(f - n * dot(f, n)); const V3 t = cross(f, n) * (s ? 1.f : -1.f), palm{ax, ay, az};
+  h.j[J_PALM] = palm; h.j[J_WRIST] = palm - f * .068f; const int root[4] = {J_INDEX, J_MIDDLE, J_RING, J_LITTLE}; const float L[4] = {.96f, 1.05f, .98f, .80f};
+  for (int i = 0; i < 4; i++) { const float cl = std::max(fist, i ? curl : 0.f); V3 p = palm + t * (.030f - .020f * i) - f * .034f; h.j[root[i]] = p; p = palm + t * (.034f - .0225f * i) + f * (.030f - .004f * std::fabs(i - 1.f)); h.j[root[i] + 1] = p; float a = .10f; const float seg[3] = {.042f, .026f, .021f}; for (int k = 0; k < 3; k++) { a += .10f + cl * (k ? 1.25f : 1.05f); p += (f * std::cos(a) + n * std::sin(a) + t * (.10f * (1.2f - i) * (1 - cl))) * (seg[k] * L[i]); h.j[root[i] + 2 + k] = p; } }
+  V3 p = palm + t * .030f - f * .034f; h.j[J_THUMB] = p; p += norm(t * .85f + f * .50f + n * .22f) * .036f; h.j[J_THUMB + 1] = p; p += norm(t * mixf(.55f, -.1f, fist) + f * .75f + n * mixf(.20f, .75f, fist)) * .030f; h.j[J_THUMB + 2] = p; p += norm(t * mixf(.40f, -.3f, fist) + f * .75f + n * mixf(.20f, .85f, fist)) * .025f; h.j[J_THUMB + 3] = p;
+  if (pinch > 0) { const V3 m = mix(h.j[J_THUMB + 3], h.j[J_INDEX + 4], .5f); h.j[J_THUMB + 3] = mix(h.j[J_THUMB + 3], m, pinch * .92f); h.j[J_INDEX + 4] = mix(h.j[J_INDEX + 4], m, pinch * .92f); h.j[J_INDEX + 3] = mix(h.j[J_INDEX + 3], mix(h.j[J_INDEX + 2], m, .55f) + n * -.008f, pinch * .7f); }
+  if (tip) { const V3 e = palm - (tip == 2 ? mix(h.j[J_THUMB + 3], h.j[J_INDEX + 4], .5f) : h.j[J_INDEX + 4]); for (V3& j : h.j) j += e; }
+}
+// La mano si appoggia al mondo: ogni articolazione segue la curva.
+EMSCRIPTEN_KEEPALIVE void dbg_lay(int s, float lift) { for (V3& j : vr.hand[s].j) { const V3 d = norm(j - game.planetPos); const int c = game.nearest(rot(conj(game.pq), d)); j = game.planetPos + d * (game.R() * (1 + terrainDisp(std::max(0.f, game.cells[c].h))) + lift); } }
+EMSCRIPTEN_KEEPALIVE void dbg_hidehand(int s) { vr.hand[s] = HandInput{}; }
+EMSCRIPTEN_KEEPALIVE void dbg_sunat(float x, float y, float z) { game.sunP = rot(game.frame, V3{x, y, z}); game.sunV = {}; }
+EMSCRIPTEN_KEEPALIVE void dbg_temp(float t) { game.home->temp = t; game.sunP = norm(game.sunP) * clampf(Game::orbitFor(2.62f, t), 1.62f, 4.3f); }
+EMSCRIPTEN_KEEPALIVE void dbg_quiet(int learned) { game.tutorial = 3; game.learned = ~0u; game.found = learned ? ~0ull : 0; game.msg = Message{}; }
+// Una partita nuova di zecca, sul mondo che si vuole.
+static bool noGiant = false; EMSCRIPTEN_KEEPALIVE void dbg_giant(int on) { noGiant = !on; }
+// Il punto piu' adatto a girare: in mezzo a una pianura (0) o in mare aperto (1). out = quanto spazio c'e' attorno, in millesimi.
+static int roomy = 0; EMSCRIPTEN_KEEPALIVE int dbg_roomy() { return roomy; }
+EMSCRIPTEN_KEEPALIVE int dbg_open(int sea) { int b = -1; float bs = -1; for (int i = 0; i < NV; i += 5) { const Cell& c = game.cells[i]; if (sea ? c.h > -.12f : c.h < .04f || c.h > .24f || std::fabs(c.n.y) > .72f) continue; float d = 9; for (int k = 0; k < NV; k += 3) { const float h = game.cells[k].h; if (sea ? h > 0 : h <= 0 || h > .40f) d = std::min(d, len(game.cells[k].n - c.n)); } if (d > bs) { bs = d; b = i; } } roomy = (int)(bs * 1000); return b; }
+EMSCRIPTEN_KEEPALIVE void dbg_newgame(int seed, int pal) { game.~Game(); new (&game) Game(); game.init(nullptr); if (seed) { const uint32_t old = game.homeId; game.newWorld((uint32_t)seed, pal); for (Body& b : game.bodies()) if (b.id == old) b.gone = true; } }
+static bool ownHead = false; static V3 headAt; EMSCRIPTEN_KEEPALIVE void dbg_head(int on, float x, float y, float z) { ownHead = on != 0; headAt = {x, y, z}; }  // la testa puo' stare altrove rispetto alla cinepresa
+EMSCRIPTEN_KEEPALIVE void dbg_tick(float dt) { vr.headPos = ownHead ? headAt : flatEye; vr.headRot = flatRot; vr.dt = dt; if (noGiant && game.home) { game.home->giant = 1e-4f; if (game.home->giantCell < 0) game.home->giantCell = 0; } for (Meteor& m : game.meteor) m.state = 0; if (game.rocketPhase && game.rocketPhase < 6) game.rocketPhase = 0; game.update(vr); }
+EMSCRIPTEN_KEEPALIVE void dbg_lens(float half, float alpha) { flatHalf = half; flatAlpha = alpha; }
+EMSCRIPTEN_KEEPALIVE int dbg_near(float x, float y, float z) { return game.nearest(norm(V3{x, y, z})); }
+EMSCRIPTEN_KEEPALIVE int dbg_fall() { return game.fallCell(); }
+EMSCRIPTEN_KEEPALIVE int dbg_site(int type) { return game.siteOf(type); }
+EMSCRIPTEN_KEEPALIVE void dbg_opt(int what, int v) { if (what == 0) game.mood = v; if (what == 1) game.skyPick = v; if (what == 2) game.handPick = v; if (what == 3) game.lefty = v != 0; if (what == 4) game.starry = v != 0; if (what == 5) game.wantRoom = v != 0; if (what == 6) game.penCol = v; if (what == 7) game.mirror = v != 0; if (what == 8) { vr.canRoom = v != 0; } if (what == 9) game.calm = v != 0; audioMood(game.mood); }
+EMSCRIPTEN_KEEPALIVE void dbg_kill(int id) { for (Body& b : game.bodies()) if ((int)b.id == id) b.gone = true; }
+EMSCRIPTEN_KEEPALIVE void dbg_found(int f) { game.found |= 1ull << f; }
+EMSCRIPTEN_KEEPALIVE int dbg_has(int f) { return (int)(game.found >> f & 1); }
+EMSCRIPTEN_KEEPALIVE void dbg_boat(int cell) { game.boats.push_back({game.cells[cell].n, perp(game.cells[cell].n), 0, {1, .55f + .2f * game.boats.size(), .4f}}); }
+EMSCRIPTEN_KEEPALIVE void dbg_clearhands() { game.home->rivers.clear(); game.home->lakes.clear(); game.home->plants.clear(); game.home->prints.clear(); game.home->rings.clear(); game.home->oases.clear(); }
+EMSCRIPTEN_KEEPALIVE void dbg_grow(float life) { for (Cell& c : game.cells) if (c.h > 0) { c.life = life * (1 - smooth(.42f, .75f, c.h)); c.m = .7f; } }
+EMSCRIPTEN_KEEPALIVE void dbg_cloud(int i, float x, float y, float z, float rain) { game.cloud[i].p = rot(game.frame, V3{x, y, z}); game.cloud[i].rain = rain; game.cloud[i].water = 1; }
+EMSCRIPTEN_KEEPALIVE int dbg_field(int k) { int n = 0; for (const Field& f : game.field) if (f.type == (k ? M_LAVENDER : M_SUNFLOWER)) { if (!n++) return game.nearest(f.n); } return -1; }
+EMSCRIPTEN_KEEPALIVE int dbg_btn(int id) { for (int i = 0; i < (int)game.btns.size(); i++) if (game.btns[(size_t)i].id == id) return i; return -1; }
+EMSCRIPTEN_KEEPALIVE const char* dbg_pos(int what, int i) {  // 0 pulsante, 1 corpo della galassia, 2 stella disegnata, 3 centro galassia, 4 cima dell'alberello, 5 luna di casa, 6 pianeta, 7 scritta
+  static std::string s; V3 p; float r = 0; if (what == 0 && i >= 0 && i < (int)game.btns.size()) p = game.btns[(size_t)i].p; if (what == 1) if (const Body* b = game.body((uint32_t)i)) { p = b->p; r = b->r; } if (what == 2 && i < (int)game.ink().stars.size()) p = game.inkPos(game.ink().stars[(size_t)i]); if (what == 3) p = game.galC; if (what == 4) p = game.saplingTop(); if (what == 5) { p = game.toWorld(game.moonP); r = game.R() * .13f; } if (what == 6) { p = game.planetPos; r = game.R(); } if (what == 8 && i < 3) p = game.toWorld(game.cloud[i].p); if (what == 9) p = game.toWorld(game.sunP); if (what == 10 && !game.deer.empty()) { V3 m{}; for (const Deer& q : game.deer) m += q.n; p = game.planetPos + rot(game.pq, norm(m)) * game.R(); r = (float)game.deer.size(); } if (what == 11) { if (i < (int)game.birds.size()) { p = game.toWorld(game.birds[(size_t)i].p); r = game.birds[(size_t)i].sit; } else r = (float)game.birds.size(); } if (what == 12) { r = game.fallMax(); p = {(float)game.home->rivers.size(), game.perch[0] ? 1.f : 0.f, game.perch[1] ? 1.f : 0.f}; }
+  s = "[" + std::to_string(p.x) + "," + std::to_string(p.y) + "," + std::to_string(p.z) + "," + std::to_string(r) + "]"; return s.c_str(); }
 EMSCRIPTEN_KEEPALIVE void dbg_reef(float v) { for (Cell& c : game.cells) if (c.h <= -.012f) c.life = v; }
 EMSCRIPTEN_KEEPALIVE void dbg_sprout(float g) { game.sprout = g; }
+EMSCRIPTEN_KEEPALIVE void dbg_food(int id, float k) { if (Body* b = game.body((uint32_t)id)) b->food = k; }
+extern int audioCount[32]; extern float audioLast[32];
+EMSCRIPTEN_KEEPALIVE int dbg_sounds(int k) { return k < 32 ? audioCount[k] : (int)audioLast[k & 31]; }
+EMSCRIPTEN_KEEPALIVE void dbg_music(float k) { audioBed(k); }
 EMSCRIPTEN_KEEPALIVE void dbg_time(float k) { game.timeK = k; }
 // Schermo piatto, a passi: il puntatore e' quello di web_pointer.
 EMSCRIPTEN_KEEPALIVE void dbg_flat(int n, int w, int h) { emscripten_set_canvas_element_size("#canvas", w, h); for (int i = 0; i < n; i++) { flatFrame(game, w, h, 1.f / 60, inp); inp.wheel = 0; } }
@@ -111,7 +157,7 @@ EMSCRIPTEN_KEEPALIVE const char* dbg_state() {
 int main() {
   EmscriptenWebGLContextAttributes a;
   emscripten_webgl_init_context_attributes(&a);
-  a.majorVersion = 2; a.antialias = false; a.alpha = false; a.depth = false; a.preserveDrawingBuffer = true;
+  a.majorVersion = 2; a.antialias = false; a.alpha = true; a.depth = false; a.preserveDrawingBuffer = true;
   EMSCRIPTEN_WEBGL_CONTEXT_HANDLE c = emscripten_webgl_create_context("#canvas", &a);
   if (c <= 0) { std::puts("WebGL2 non disponibile"); return 1; }
   emscripten_webgl_make_context_current(c);

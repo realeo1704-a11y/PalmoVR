@@ -181,7 +181,7 @@ void Game::updateRivers(float dt) {
   }
   if ((bankT += dt * std::min(timeK, 8.f)) > .4f) {
     const float k = std::min(bankT, .8f); bankT = 0;
-    for (int i : bank) { Cell& c = cells[i]; c.m = std::max(c.m, .85f); const float cap = (1 - smooth(.45f, .80f, c.h) * .85f) * lifeCap(localTemp(home->temp, c.n.y, c.h)); if (c.life < cap && c.scorch < .3f) c.life += k * .045f * (cap - c.life); }
+    for (int i : bank) { Cell& c = cells[i]; c.m = std::max(c.m, .85f); const float cap = (1 - smooth(.45f, .80f, c.h) * .85f) * lifeCap(localTemp(home->temp, c.n.y, c.h) + bias[i]); if (c.life < cap && c.scorch < .3f) c.life += k * .045f * (cap - c.life); }
   }
 }
 
@@ -193,15 +193,21 @@ void Game::buildRibbon(const World& w, bool fine, std::vector<WaterV>& out) cons
     c = nearestMini(n, c); const float r = surfaceOn(ico.v, nbM, n, c, [&](int i) { return w.c[(size_t)i].h; }); return r > 1.0005f ? r + .006f : 1.004f;
   };
   for (const River& r : w.rivers) {
-    const int m = (int)r.p.size(); if (m < 2) continue; c = 0; float u = 0; WaterV a[2], b[2];
+    const int m = (int)r.p.size(); if (m < 2) continue; c = 0; float u = 0; WaterV a[2], b[2]; std::vector<float> drop((size_t)m); int cliff = 0;
+    for (int i = 0; i < m; i++) { const V3 q = r.p[(size_t)std::max(0, i - 1)], e = r.p[(size_t)std::min(m - 1, i + 1)]; drop[(size_t)i] = (top(q) - top(e)) / std::max(.01f, len(e - q)); if (drop[(size_t)i] > drop[(size_t)cliff]) cliff = i; }
+    c = 0;  // ogni fiume ha almeno una cascata: il suo salto piu' ripido
     for (int i = 0; i < m; i++) {
       const V3 n = r.p[(size_t)i], q = r.p[(size_t)std::max(0, i - 1)], e = r.p[(size_t)std::min(m - 1, i + 1)], t = cross(n, norm(e - q)); if (i) u += len(n - q);
       const float wide = (.0048f + .0072f * smooth(0, 22, (float)i) + (i + 3 > m && r.done ? .006f * (i + 3 - m) : 0.f)) * (fine ? 1.f : 1.7f);
-      const float drop = (top(q) - top(e)) / std::max(.01f, len(e - q)), fall = smooth(.50f, 1.05f, drop);
+      const float fall = std::max(smooth(.40f, .95f, drop[(size_t)i]), std::abs(i - cliff) < 2 && drop[(size_t)cliff] > .05f ? .85f : 0.f);
       for (int s = 0; s < 2; s++) { const V3 k = norm(n + t * (s ? wide : -wide)); b[s] = {k * std::max(top(k), top(n) - .004f), n, u, s ? 1.f : -1.f, fall, 1, col}; }
       if (i) { out.push_back(a[0]); out.push_back(b[0]); out.push_back(a[1]); out.push_back(a[1]); out.push_back(b[0]); out.push_back(b[1]); }
       a[0] = b[0]; a[1] = b[1];
     }
+  }
+  for (const Lake& l : w.lakes) {  // un lago: un disco d'acqua ferma, dal bordo irregolare
+    const V3 x = perp(l.n), z = cross(l.n, x); const float hi = 1 + terrainDisp(std::max(.012f, l.h)) + (fine ? .0030f : .006f); V3 q; const int N1 = 30;
+    for (int i = 0; i <= N1; i++) { const float an = 2 * PI * (i % N1) / N1, rr = l.r * (.90f + .07f * std::sin(an * 3 + l.n.x * 20) + .05f * std::sin(an * 5 + l.n.z * 30)); const V3 p = norm(l.n + (x * std::cos(an) + z * std::sin(an)) * rr) * hi; if (i) { out.push_back({l.n * hi, l.n, 0, 0, 0, 2, col}); out.push_back({p, l.n, 0, 1, 0, 2, col}); out.push_back({q, l.n, 0, 1, 0, 2, col}); } q = p; }
   }
 }
 void Game::pourRibbon(const std::vector<WaterV>& rib, V3 C, Q q, float r) { for (WaterV v : rib) { v.p = C + rot(q, v.p) * r; v.n = rot(q, v.n); draw.water.push_back(v); } }
@@ -259,13 +265,13 @@ void Game::updatePrints(float dt) {
 
 // ================================================================ l'albero nel palmo
 
-V3 Game::saplingTop() const { const Hand& h = hand[1]; return h.palm + norm(h.palmN + V3{0, .6f, 0}) * (.012f + .062f * sprout); }
+V3 Game::saplingTop() const { const Hand& h = hand[treeHand()]; return h.palm + norm(h.palmN + V3{0, .6f, 0}) * (.012f + .062f * sprout); }
 
 bool Game::plantTree(WRef r, V3 n, float grown, float hu) {
   if (!r.w) return false;
   World& w = *r.w; const V3 k = norm(rot(conj(r.q), n)); const float h = r.b ? w.c[(size_t)nearestMini(k)].h : cells[(size_t)nearest(k)].h;
   if (h <= .003f) { popup(r.C + n * (r.R + .06f), "CI VUOLE TERRA", ICE); return false; }
-  const float t = localTemp(w.temp, k.y, h); Plant p; p.n = k; p.type = t < -.20f ? M_CONIFER : t > .46f ? M_PALM : w.g.flora && rng.f() < .4f ? floraFor(w.g, t, h, .1f, M_ROUND) : M_GIANT;
+  const float t = localTemp(w.temp, k.y, h) + oasisAt(w, k); Plant p; p.n = k; p.type = t < -.20f ? M_CONIFER : t > .46f ? M_PALM : w.g.flora && rng.f() < .4f ? floraFor(w.g, t, h, .1f, M_ROUND) : M_GIANT;
   p.rot = rng.f(0, 6.28f); p.size = .75f + .35f * grown; p.g = .25f; p.hue = hu; if (w.plants.size() >= 14) w.plants.erase(w.plants.begin()); w.plants.push_back(p);
   if (!r.b) for (Site& s : sites) if (len(s.n - k) < .060f) s.blocked = true;
   Genes g = w.g; sow(r, n, g, r.b ? .50f : .24f); draw.planetDirty = true;
@@ -275,13 +281,13 @@ bool Game::plantTree(WRef r, V3 n, float grown, float hu) {
 }
 
 void Game::updateSapling(float dt) {
-  const Hand& h = hand[1]; const WRef r = level == UNIVERSE ? WRef{} : worldNear(h.palm, 9); const float d = r.w ? len(h.palm - r.C) - r.R : 9;
+  Hand& h = hand[treeHand()]; const WRef r = level == UNIVERSE ? WRef{} : worldNear(h.palm, 9); const float d = r.w ? len(h.palm - r.C) - r.R : 9;
   const bool open = h.active && !in.flat && introT < 0 && !(h.held && h.kind != K_NONE) && h.grab < .5f && !drawing && !gasOn && level != UNIVERSE;
   if (sprout <= 0) {
     if (!open || h.palmN.y < .80f || len(h.v) > .07f || d < .07f || pressT > 0 || angleBetween(h.palm - head, rot(headQ, {0, 0, -1})) > 1.05f) {  // solo se la guardi: non con le mani in grembo
       palmT = std::max(0.f, palmT - dt * 2); return; }
     palmT += dt; if (palmT > .5f && rng.f() < dt * 24) spark(h.palm + rng.dir() * .02f, V3{0, .05f, 0}, MINT, .7f, .0045f);
-    if (palmT > 1.1f) { palmT = 0; sprout = .02f; sproutHue = rng.f(); audioEvent(SFX_POP, 340, .35f, pan(h.palm)); hand[1].buzz(.4f, .05f); }
+    if (palmT > 1.1f) { palmT = 0; sprout = .02f; sproutHue = rng.f(); audioEvent(SFX_POP, 340, .35f, pan(h.palm)); h.buzz(.4f, .05f); }
     return;
   }
   if (!open || h.palmN.y < .10f) {  // mano chiusa o girata: le foglie se ne vanno
@@ -290,11 +296,11 @@ void Game::updateSapling(float dt) {
   }
   sproutLost = 0; const float g0 = sprout;
   if (len(h.v) < .45f) sprout = std::min(1.f, sprout + dt / 5.5f);
-  if ((int)(g0 * 6) != (int)(sprout * 6)) { audioEvent(SFX_POP, audioNote(3 + (int)(sprout * 6)), .20f, pan(h.palm)); hand[1].buzz(.25f, .03f); }
+  if ((int)(g0 * 6) != (int)(sprout * 6)) { audioEvent(SFX_POP, audioNote(3 + (int)(sprout * 6)), .20f, pan(h.palm)); h.buzz(.25f, .03f); }
   if (sprout > .45f && g0 <= .45f && !(learned >> L_SAPLING & 1)) say("TI CRESCE UN ALBERO NEL PALMO", "ACCOSTALO A UN MONDO PER PIANTARLO", 8, 95);
   if (sprout > .45f && r.w) {
     const V3 top = saplingTop(); const float a = std::min(len(top - r.C), len(mix(h.palm, top, .4f) - r.C)) - r.R;
-    if (a < (r.b ? .018f : .028f)) { if (plantTree(r, norm(top - r.C), sprout, sproutHue)) { sprout = 0; hand[1].buzz(1, .12f); } else { sprout = .44f; } }
+    if (a < (r.b ? .018f : .028f)) { if (plantTree(r, norm(top - r.C), sprout, sproutHue)) { sprout = 0; h.buzz(1, .12f); } else { sprout = .44f; } }
   }
 }
 
@@ -319,7 +325,11 @@ void Game::updateFlocks(float dt) {
     if (lead && birds.size() > 8) { if ((leadT += dt) > 2.5f && teachOnce(L_FLOCK)) say("GLI STORMI TI SEGUONO", "GUIDALI CON LA PUNTA DEL DITO", 6, 96); } else leadT = 0;
     const V3 ax = rot(frame, norm({.35f, .9f, .25f})), idle = rot(axisAngle(ax, time * .35f), perp(ax)) * 1.34f;
     for (size_t i = 0; i < birds.size(); i++) {
-      Bird& b = birds[i]; const V3 a = norm(V3{std::sin(b.ph * 7), std::cos(b.ph * 5), std::sin(b.ph * 3 + 1)}), off = rot(axisAngle(a, time * (lead ? 2.6f : 1.1f) + b.ph), perp(a)) * (lead ? wide : .34f);
+      Bird& b = birds[i];
+      if ((perch[0] || perch[1]) && i < 6) {  // posati sul dito fermo
+        const Hand& h = hand[perch[0] ? 0 : 1]; const V3 to = toSys(mix(h.j[J_INDEX + 2], h.j[J_INDEX + 4], (i + .5f) / 6) + V3{0, .0045f, 0}); const float l = len(b.p - to); b.v = (to - b.p) * 3.f; b.p = mix(b.p, to, damp(3.4f, dt)); b.sit = l < .045f ? std::min(1.f, b.sit + dt * 3) : b.sit; if (i == 3 && b.sit > .9f) mark(F_PERCH); continue;
+      }
+      b.sit = std::max(0.f, b.sit - dt * 4); const V3 a = norm(V3{std::sin(b.ph * 7), std::cos(b.ph * 5), std::sin(b.ph * 3 + 1)}), off = rot(axisAngle(a, time * (lead ? 2.6f : 1.1f) + b.ph), perp(a)) * (lead ? wide : .34f);
       V3 f = ((lead ? goal : idle) + off - b.p) * (lead ? 7.f : 1.6f) - b.v * (lead ? 2.6f : 1.3f);
       for (size_t k = i % 3; k < birds.size(); k += 3) if (k != i) { const V3 o = b.p - birds[k].p; const float l = len(o); if (l < .09f) f += o * ((.09f - l) * 60 / std::max(.01f, l)); }
       const float d = len(b.p); if (d < 1.17f) f += b.p * ((1.17f - d) * 45 / std::max(.2f, d));
@@ -367,8 +377,10 @@ void Game::updateShell(float dt) {
     if (level == WORLD) for (const Hand& h : hand) if (h.active && h.held && (h.kind == K_PLANET || h.kind == K_SPIN)) by = &h;
     if (r.w && by) for (float s : {-1.f, 1.f}) { const V3 ear = head + rot(headQ, {s * .078f, -.02f, .025f}); const V3 o = r.C - ear; const float k = smooth(.095f, .035f, len(o) - r.R) * smooth(.35f, .70f, dot(norm(o), rot(headQ, {s, 0, 0}))); if (k > want) { want = k; shellSide = s; } }
   }
+  if (closeK > .7f && closeT > 1.5f) mark(F_NEARSOUND, true);
   shellK += (want - shellK) * damp(want > shellK ? 4.f : 3.f, dt); if (shellK < .003f) shellK = 0;
-  ShellSound v{}; v.k = shellK; v.side = shellSide;
+  ShellSound v{}; v.k = std::max(shellK, level == WORLD ? closeK * .26f : 0.f);  // anche solo avvicinando il viso si sente il bosco
+  v.side = shellSide;
   if (r.w) {
     const World& w = *r.w; int sea = 0; for (const MCell& c : w.c) sea += c.h <= 0; const float cold = smooth(-.25f, -.60f, w.temp), hot = smooth(.70f, 1.05f, w.temp);
     shellV.sea = (float)sea / NM * (1 - cold * .8f) * (1 - hot); shellV.wind = std::max(cold, 1 - smooth(0, .4f, w.life)) * .9f; shellV.life = w.life * (1 - hot); shellV.warm = smooth(.05f, .45f, w.temp); shellV.lava = hot;
@@ -399,6 +411,7 @@ void Game::loadNature() {
   if (!home->rivers.empty() && !home->rivers.back().done) home->rivers.back().done = true;
   for (const River& r : home->rivers) bankOf(r);
   for (const Plant& p : home->plants) for (Site& s : sites) if (len(s.n - p.n) < .060f) s.blocked = true;
+  loadWonders();
 }
 
 // ================================================================ disegno
@@ -461,14 +474,14 @@ void Game::drawNature() {
       point(toWorld(rot(pq, n) * (1.03f + terrainDisp(c.h) + .022f * std::sin(time * .9f + p))), r * .014f, mix(hue(w.g.glow), {1, .95f, .5f}, .5f), closeK * (.25f + .9f * dark(n)) * sat(.3f + std::sin(time * 2.4f + p * 5)));
     }
     // uccelli e pesci
-    auto bird = [&](V3 p, V3 v, V3 up, float size, float ph, V3 c) { const V3 z = len(v) > 1e-4f ? norm(v) : perp(up); V3 x = cross(up, z); x = len(x) > .05f ? norm(x) : perp(z); const V3 y = cross(z, x); const float f = .55f * std::sin(time * (9 + std::fmod(ph, 3.f)) + ph * 5) + .12f; for (float s : {-1.f, 1.f}) { const V3 a = (x * (s * std::cos(f)) + y * std::sin(f)) * size; d.world[M_WING].push_back(makeInst(p, a, y * size, z * size, c)); } };
-    for (const Bird& b : birds) bird(toWorld(b.p), b.v, norm(b.p), r * .046f, b.ph, std::fmod(b.ph, 1.f) < .5f ? V3{.98f, .97f, .94f} : V3{.60f, .74f, .95f});
+    auto bird = [&](V3 p, V3 v, V3 up, float size, float ph, V3 c, float sit) { const V3 z = len(v) > 1e-4f ? norm(v) : perp(up); V3 x = cross(up, z); x = len(x) > .05f ? norm(x) : perp(z); const V3 y = cross(z, x); const float f = mixf(.55f * std::sin(time * (9 + std::fmod(ph, 3.f)) + ph * 5) + .12f, 1.02f + .05f * std::sin(time * 3 + ph), sit); for (float s : {-1.f, 1.f}) { const V3 a = (x * (s * std::cos(f)) + y * std::sin(f)) * size; d.world[M_WING].push_back(makeInst(p, a, y * size, z * size, c)); } if (sit > .5f) { const float b = size * .42f; d.world[M_PUFF].push_back(makeInst(p + y * (b * .25f), x * b, y * b, z * (b * 1.5f), c)); d.world[M_PUFF].push_back(makeInst(p + y * (b * 1.05f) + z * (b * 1.1f), x * (b * .62f), y * (b * .62f), z * (b * .62f), c)); } };
+    for (const Bird& b : birds) bird(toWorld(b.p), b.sit > .5f ? rot(axisAngle({0, 1, 0}, .9f * std::sin(b.ph * 3 + .3f * std::sin(time * .8f + b.ph))), flatten(head - toWorld(b.p), {0, 1, 0})) : b.v, b.sit > .5f ? V3{0, 1, 0} : norm(b.p), r * (.046f + .020f * b.sit), b.ph, std::fmod(b.ph, 1.f) < .5f ? V3{.98f, .97f, .94f} : V3{.60f, .74f, .95f}, b.sit);
     for (const Fish& f : fish) { float op = 0; for (int s = 0; s < 2; s++) if (d.dipR[s] > .01f) op = std::max(op, smooth(d.dipR[s] * 1.05f, d.dipR[s] * .8f, len(f.n - d.dip[s]))); const V3 y = rot(pq, f.n), z = rot(pq, norm(f.dir + cross(f.dir, f.n) * (.22f * std::sin(time * 7 + f.ph * 4)))), x = norm(cross(y, z)); const float k = r * .050f; const V3 c = std::fmod(f.ph, 1.f) < .55f ? V3{1.f, .46f, .16f} : V3{.96f, .93f, .88f}; d.world[M_FISH].push_back(makeInst(toWorld(y * (1.0015f - .03f * op)), x * k, y * (k * .55f), z * k, c, .10f + .25f * dark(f.n))); }
   }
   if (!guests.empty()) for (const Bird& b : guests) {
     const V3 z = len(b.v) > 1e-4f ? norm(b.v) : V3{0, 0, 1}, x = perp(z), y = cross(z, x); const float f = .55f * std::sin(time * 11 + b.ph * 5), k = .0062f; for (float s : {-1.f, 1.f}) prop(M_WING, b.p, (x * (s * std::cos(f)) + y * std::sin(f)) * k, y * k, z * k, mix({1, 1, 1}, hue(guestG.glow), .25f)); point(b.p, .008f, hue(guestG.glow), .30f);
   }
-  if (sprout > 0 && hand[1].active) drawSapling(hand[1].palm, norm(hand[1].palmN + V3{0, .6f, 0}), sprout, sproutHue);
+  if (const Hand& t = hand[treeHand()]; sprout > 0 && t.active) drawSapling(t.palm, norm(t.palmN + V3{0, .6f, 0}), sprout, sproutHue);
   for (const Hand& h : hand) if (h.active && h.held && h.kind == K_SAPLING) drawSapling(h.p - V3{0, .012f, 0}, norm(V3{0, 1, 0} + h.fwd * .15f), h.far, h.g.leaf);
 }
 

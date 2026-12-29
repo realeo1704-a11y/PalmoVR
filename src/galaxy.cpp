@@ -159,7 +159,7 @@ void Game::updateGalaxy(float dt) {
       else { V3 o = flatten(b.p - s->p, rot(frame, norm({.10f, 1, .28f}))); if (len(o) < .02f) o = rot(frame, {.3f, 0, .1f}); const V3 goal = s->p + norm(o) * b.orbR; b.v = (goal - b.p) * 2.6f; b.p += b.v * dt; if (b.orbA <= 0 || len(goal - b.p) < .03f) { b.orbA = 0; b.v = {}; circularize(b, 1); } }
     }
   }
-  if (level == GALAXY && !twoVoid) { galAcc = std::min(.006f * 26, galAcc + T); while (galAcc > .006f) { stepGalaxy(.006f); galAcc -= .006f; } }
+  if (level == GALAXY && !twoVoid && parade <= 0) { galAcc = std::min(.006f * 26, galAcc + T); while (galAcc > .006f) { stepGalaxy(.006f); galAcc -= .006f; } }
 
   for (size_t i = 0; i < B.size(); i++) {
     Body& b = B[i]; if (b.gone || b.birth) continue;
@@ -268,13 +268,14 @@ void Game::drawGalaxy() {
       d.world[M_BALL].push_back(makeInst(p, {r, 0, 0}, {0, r, 0}, {0, 0, r}, {.7f, .9f, 1.3f}, 2.2f)); const float pu = .6f + .4f * std::sin(time * 18); point(p, r * 9, ICE, .55f * pu);
       const V3 a = rot(axisAngle({0, 1, 0}, time * 3.2f), norm({.55f, .83f, 0})); for (float s : {-1.f, 1.f}) d.lines.push_back({p, r * .5f, p + a * (s * .62f), r * 3.2f, .5f, .8f, 1.f, .55f * pu});
     } else if (b.type == B_MOON || (b.birth && !b.w)) {
-      const float s = std::max(r, .002f); d.world[M_PUFF].push_back(makeInst(p, {s, 0, 0}, {0, s, 0}, {0, 0, s}, {.80f, .80f, .88f}, 0, .1f)); point(p, s * 2.6f, ICE, b.birth ? .7f : .14f);
+      const float s = std::max(r, .002f); if (b.type == B_MOON && b.food > 0) drawGreenMoon(p, s, b.food, b.col); else d.world[M_PUFF].push_back(makeInst(p, {s, 0, 0}, {0, s, 0}, {0, 0, s}, {.80f, .80f, .88f}, 0, .1f)); point(p, s * 2.6f, ICE, b.birth ? .7f : .14f);
     } else if (b.w) {
       if (b.birth && b.t > 5.2f) { d.world[M_BALL].push_back(makeInst(p, {r, 0, 0}, {0, r, 0}, {0, 0, r}, {1, .74f, .34f}, 2.2f)); point(p, r * 5, STAR, .8f); }
       else drawMini(b, p, r);
       if (b.trail.size() > 1 && k > .5f && !b.birth && b.show < 1.3f) { const V3 c = mix(ICE, hue(b.w->g.glow), .35f); for (size_t i = 0; i + 1 < b.trail.size(); i++) line(P(b.trail[i]), P(b.trail[i + 1]), .0014f, c, .38f * (float)i / b.trail.size() * k); line(P(b.trail.back()), p, .0014f, c, .38f * k); }
       bool near = false; for (const Hand& h : hand) near |= h.active && ((!h.held && h.hover == K_BODY && h.hidx < (int)bodies().size() && bodies()[h.hidx].id == b.id) || (h.held && h.body == b.id && h.kind == K_BODY && !twoBody));
-      if (near && !b.birth) { const V3 n = norm(head - p); ring(p, n, r * 1.28f + .003f, .0012f, WARM, .7f, 28); const float y = r * 1.4f + .020f; label(b.w->name, p + V3{0, -y, 0}, .012f, STAR, .95f); label(climateName(b.w->temp), p + V3{0, -y - .016f, 0}, .0080f, b.w->temp > .5f ? EMBER : b.w->temp < -.35f ? ICE : MINT, .9f); }
+      if (near && !b.birth) mark(F_CARD, true);
+      if ((near || parade > 1) && !b.birth) { const V3 n = norm(head - p); ring(p, n, r * 1.28f + .003f, .0012f, WARM, .7f, 28); const float y = r * 1.4f + .020f; label(b.w->name, p + V3{0, -y, 0}, .012f, STAR, .95f); label(climateName(b.w->temp), p + V3{0, -y - .016f, 0}, .0080f, b.w->temp > .5f ? EMBER : b.w->temp < -.35f ? ICE : MINT, .9f); label("VITA " + std::to_string((int)(b.w->life * 100 + .5f)) + "  ALBERI " + std::to_string(b.w->sprouted), p + V3{0, -y - .030f, 0}, .0072f, WARM, .85f); const int mn = (int)(b.w->age / 60); label(mn < 1 ? "APPENA NATO" : "ETA' " + std::to_string(mn) + (mn == 1 ? " MINUTO" : " MINUTI"), p + V3{0, -y - .043f, 0}, .0066f, ICE, .8f); }
     }
   }
   for (const Seed& s : seeds) if (s.t > 0) { point(P(s.p), .011f, hue(s.g.glow), .9f); point(P(s.p), .004f, {1, 1, 1}, 1); }

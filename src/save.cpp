@@ -26,23 +26,40 @@ struct File {
   template <class T> void put(const T& t) { w(&t, sizeof t); }
   template <class T> bool get(T& t) { return r(&t, sizeof t); }
 };
+inline bool fin(V3 v, float lim) { return std::isfinite(v.x + v.y + v.z) && len(v) < lim; }
 // Fiumi, impronte e alberi piantati: in fondo al file, un mondo dopo l'altro. I versi stanno in tre numeri da 16 bit.
 struct Dir16 { int16_t x, y, z; };
 inline Dir16 pack(V3 n) { auto k = [](float a) { return (int16_t)std::lround(clampf(a, -1, 1) * 32000); }; return {k(n.x), k(n.y), k(n.z)}; }
 inline V3 unpack(Dir16 d) { return norm(V3{(float)d.x, (float)d.y, (float)d.z}); }
 void putDirs(File& F, const std::vector<V3>& v) { F.put((int32_t)v.size()); for (V3 n : v) F.put(pack(n)); }
 bool getDirs(File& F, std::vector<V3>& v, int most) { int32_t n = 0; if (!F.get(n) || n < 0 || n > most) return false; for (int i = 0; i < n; i++) { Dir16 d{}; if (!F.get(d)) return false; v.push_back(unpack(d)); } return true; }
+struct PlantRec { V3 n; int32_t type; float rot, size, g, hue; };
 void putNature(File& F, const World& w) {
   const int32_t n[3] = {(int32_t)w.rivers.size(), (int32_t)w.prints.size(), (int32_t)w.plants.size()}; F.put(n);
   for (const River& r : w.rivers) putDirs(F, r.p);
   for (const Print& p : w.prints) { F.put(p.hue); putDirs(F, p.p); }
-  for (const Plant& p : w.plants) F.put(p);
+  for (const Plant& p : w.plants) F.put(PlantRec{p.n, p.type, p.rot, p.size, p.g, p.hue});
 }
 bool getNature(File& F, World& w) {
   int32_t n[3] = {0, 0, 0}; if (!F.get(n) || n[0] < 0 || n[0] > 32 || n[1] < 0 || n[1] > 32 || n[2] < 0 || n[2] > 64) return false;
   for (int i = 0; i < n[0]; i++) { River r; if (!getDirs(F, r.p, 400)) return false; r.done = true; if (r.p.size() > 1) w.rivers.push_back(std::move(r)); }
   for (int i = 0; i < n[1]; i++) { Print p; p.g = 1; if (!F.get(p.hue) || !getDirs(F, p.p, 400)) return false; p.hue = std::isfinite(p.hue) ? sat(p.hue) : 0; w.prints.push_back(std::move(p)); }
-  for (int i = 0; i < n[2]; i++) { Plant p; if (!F.get(p) || p.type < 0 || p.type >= MESH_COUNT || !std::isfinite(p.n.x + p.n.y + p.n.z + p.rot + p.size + p.g + p.hue)) return false; p.n = norm(p.n); p.size = clampf(p.size, .2f, 2); p.g = sat(p.g); p.hue = sat(p.hue); w.plants.push_back(p); }
+  for (int i = 0; i < n[2]; i++) { PlantRec q{}; if (!F.get(q)) return false; Plant p; p.n = q.n; p.type = q.type; p.rot = q.rot; p.size = q.size; p.g = q.g; p.hue = q.hue; if (p.type < 0 || p.type >= MESH_COUNT || !std::isfinite(p.n.x + p.n.y + p.n.z + p.rot + p.size + p.g + p.hue)) return false; p.n = norm(p.n); p.size = clampf(p.size, .2f, 2); p.g = sat(p.g); p.hue = sat(p.hue); w.plants.push_back(p); }
+  return true;
+}
+// Laghi, cerchi, oasi, figli degli alberi, luna piantata, nome: la parte nata con la 0.1.5.
+struct WonderHead { uint32_t name; float moon; V3 moonCol; int32_t lakes, rings, oases; };
+void putWonders(File& F, const World& w) {
+  F.put(WonderHead{w.nameSeed, w.moonGreen, w.moonCol, (int32_t)w.lakes.size(), (int32_t)w.rings.size(), (int32_t)w.oases.size()});
+  for (const Lake& l : w.lakes) F.put(l); for (const Ring& r : w.rings) putDirs(F, r.p); for (const Oasis& o : w.oases) F.put(o); for (const Plant& p : w.plants) F.put(p.kids);
+}
+bool getWonders(File& F, World& w) {
+  WonderHead h{}; if (!F.get(h) || h.lakes < 0 || h.lakes > 16 || h.rings < 0 || h.rings > 16 || h.oases < 0 || h.oases > 16 || !std::isfinite(h.moon) || !fin(h.moonCol, 20)) return false;
+  w.nameSeed = h.name; w.moonGreen = sat(h.moon); w.moonCol = h.moonCol;
+  for (int i = 0; i < h.lakes; i++) { Lake l; if (!F.get(l) || !fin(l.n, 2) || !std::isfinite(l.r + l.h)) return false; l.n = norm(l.n); l.r = clampf(l.r, .02f, .16f); l.h = clampf(l.h, .012f, .5f); w.lakes.push_back(l); }
+  for (int i = 0; i < h.rings; i++) { Ring r; r.g = 1; if (!getDirs(F, r.p, 200)) return false; w.rings.push_back(std::move(r)); }
+  for (int i = 0; i < h.oases; i++) { Oasis o; if (!F.get(o) || !fin(o.n, 2) || !std::isfinite(o.k)) return false; o.n = norm(o.n); o.k = clampf(o.k, -1.4f, 1.4f); if (w.oases.size() < 4) w.oases.push_back(o); }
+  for (Plant& p : w.plants) { if (!F.get(p.kids) || !std::isfinite(p.kids)) return false; p.kids = clampf(p.kids, 0, 6); }
   return true;
 }
 // La 0.1.2 teneva i disegni sul fondo del cielo, come direzioni. La figura resta la stessa, ma entra nella galassia.
@@ -54,7 +71,6 @@ void fromSky(const Constel& c, Constel& to) {
   for (const V3& s : a) { const float w = yaw + s.x * k, h = up + s.y * k; to.stars.push_back(V3{0, .22f, .95f} + V3{std::sin(w) * std::cos(h), std::sin(h), -std::cos(w) * std::cos(h)} * .82f); }
   for (const auto& l : c.links) to.links.push_back({l.first + n, l.second + n});
 }
-inline bool fin(V3 v, float lim) { return std::isfinite(v.x + v.y + v.z) && len(v) < lim; }
 }  // namespace
 
 void Game::save() {
@@ -62,7 +78,7 @@ void Game::save() {
   if (level == WORLD) storeHome();
   const std::string tmp = path + ".tmp";  // scrittura atomica: un'interruzione non rovina i mondi salvati
   File F; F.f = std::fopen(tmp.c_str(), "wb"); if (!F.f) return;
-  Head h{}; h.magic = SAVE_3; h.version = 2; h.learned = learned; h.nextId = nextId; h.homeId = homeId; h.tutorial = tutorial; h.hint = hintMeteor; h.room = wantRoom || !in.canRoom; h.cur = cur; h.gals = (int32_t)gals.size(); h.constels = (int32_t)gals.size(); h.worlds = worlds;
+  Head h{}; h.magic = SAVE_3; h.version = 3; h.spare[0] = (int32_t)(uint32_t)found; h.spare[1] = (int32_t)(uint32_t)(found >> 32); h.spare[2] = mood | skyPick << 4 | handPick << 8 | volume << 12 | (int)lefty << 16 | (int)calm << 17 | (int)starry << 18; h.spare[3] = penCol; h.learned = learned; h.nextId = nextId; h.homeId = homeId; h.tutorial = tutorial; h.hint = hintMeteor; h.room = wantRoom || !in.canRoom; h.cur = cur; h.gals = (int32_t)gals.size(); h.constels = (int32_t)gals.size(); h.worlds = worlds;
   F.put(h);
   for (const Galaxy& g : gals) {
     std::vector<const Body*> bs; for (const Body& b : g.bodies) if (!b.gone && !b.birth && b.type != B_DUST) bs.push_back(&b);
@@ -78,6 +94,8 @@ void Game::save() {
   }
   for (const Galaxy& g : gals) { const Constel& c = g.ink; const int32_t n[2] = {(int32_t)c.stars.size(), (int32_t)c.links.size()}; F.put(n); F.w(c.stars.data(), c.stars.size() * sizeof(V3)); for (const auto& l : c.links) { const int32_t k[2] = {l.first, l.second}; F.put(k); } }
   for (const Galaxy& g : gals) for (const Body& b : g.bodies) if (!b.gone && !b.birth && b.type != B_DUST && b.w) putNature(F, *b.w);
+  for (const Galaxy& g : gals) { std::vector<uint8_t> a(g.ink.stars.size()), b(g.ink.links.size()); for (size_t i = 0; i < a.size(); i++) a[i] = (uint8_t)g.ink.starCol(i); for (size_t i = 0; i < b.size(); i++) b[i] = (uint8_t)g.ink.linkCol(i); F.w(a.data(), a.size()); F.w(b.data(), b.size()); }
+  for (const Galaxy& g : gals) for (const Body& b : g.bodies) if (!b.gone && !b.birth && b.type != B_DUST && b.w) putWonders(F, *b.w);
   const bool ok = std::fclose(F.f) == 0 && F.ok;
   if (ok) { std::remove(path.c_str()); std::rename(tmp.c_str(), path.c_str()); } else std::remove(tmp.c_str());
 }
@@ -90,7 +108,7 @@ bool Game::load() {
   gals.clear(); home.reset(); homeId = 0; nextId = 1; slotUsed[0] = slotUsed[1] = 0;
 
   if (F.ok && magic == SAVE_3) {
-    Head h{}; bool ok = F.get(h) && (h.version == 1 || h.version == 2) && h.gals > 0 && h.gals <= 16 && h.constels >= 0 && h.constels <= 64 && h.cur >= 0 && h.cur < h.gals && (h.version == 1 || h.constels == h.gals);
+    Head h{}; bool ok = F.get(h) && h.version >= 1 && h.version <= 3 && h.gals > 0 && h.gals <= 16 && h.constels >= 0 && h.constels <= 64 && h.cur >= 0 && h.cur < h.gals && (h.version == 1 || h.constels == h.gals);
     for (int i = 0; ok && i < h.gals; i++) {
       GalHead gh{}; ok = F.get(gh) && gh.bodies >= 0 && gh.bodies <= 80 && gh.vines >= 0 && gh.vines <= 32 && std::isfinite(gh.hue); if (!ok) break;
       gh.name[sizeof gh.name - 1] = 0; Galaxy g; g.id = gh.id; g.hue = gh.hue; g.name = gh.name;
@@ -114,9 +132,14 @@ bool Game::load() {
       int32_t n[2]; ok = F.get(n) && n[0] >= 0 && n[0] <= 1000 && n[1] >= 0 && n[1] <= 4000; if (!ok) break; Constel c; c.stars.resize((size_t)n[0]); ok = F.r(c.stars.data(), c.stars.size() * sizeof(V3)); for (V3& s : c.stars) { ok = ok && fin(s, 9); }
       for (int k = 0; ok && k < n[1]; k++) { int32_t l[2]; ok = F.get(l) && l[0] >= 0 && l[0] < n[0] && l[1] >= 0 && l[1] < n[0]; c.links.push_back({l[0], l[1]}); }
       if (!ok) break;
-      if (h.version == 2) gals[(size_t)i].ink = std::move(c); else if (!c.stars.empty()) fromSky(c, gals[(size_t)h.cur].ink);
+      if (h.version >= 2) gals[(size_t)i].ink = std::move(c); else if (!c.stars.empty()) fromSky(c, gals[(size_t)h.cur].ink);
     }
-    if (h.version == 2) for (Galaxy& g : gals) for (Body& b : g.bodies) if (ok && b.w) ok = getNature(F, *b.w);
+    if (h.version >= 2) for (Galaxy& g : gals) for (Body& b : g.bodies) if (ok && b.w) ok = getNature(F, *b.w);
+    if (h.version >= 3) {
+      for (Galaxy& g : gals) { if (!ok) break; g.ink.scol.resize(g.ink.stars.size()); g.ink.col.resize(g.ink.links.size()); ok = F.r(g.ink.scol.data(), g.ink.scol.size()) && F.r(g.ink.col.data(), g.ink.col.size()); }
+      for (Galaxy& g : gals) for (Body& b : g.bodies) if (ok && b.w) { ok = getWonders(F, *b.w); if (b.w->nameSeed) b.w->name = worldName(b.w->nameSeed); for (const Lake& l : b.w->lakes) digMini(*b.w, l); }
+      if (ok) { found = (uint64_t)(uint32_t)h.spare[0] | (uint64_t)(uint32_t)h.spare[1] << 32; const int s = h.spare[2]; mood = s & 15; skyPick = s >> 4 & 15; handPick = s >> 8 & 15; volume = s >> 12 & 15; lefty = s >> 16 & 1; calm = s >> 17 & 1; starry = s >> 18 & 1; penCol = h.spare[3]; }
+    }
     if (ok) {
       cur = h.cur; nextId = h.nextId; learned = h.learned; tutorial = h.tutorial; hintMeteor = h.hint; wantRoom = h.room != 0; worlds = h.worlds;
       for (const Galaxy& g : gals) { nextId = std::max(nextId, g.id + 1); for (const Body& b : g.bodies) nextId = std::max(nextId, b.id + 1); }

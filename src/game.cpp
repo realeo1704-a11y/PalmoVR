@@ -105,6 +105,7 @@ void Game::init(const char* saveFile) {
   mid.assign((NV - NM) * 2, 0);
   for (int i = NM; i < NV; i++) { int q = 0; for (int k = 0; k < 6 && q < 2; k++) { const int o = nb[i * 6 + k]; if (o >= 0 && o < NM) mid[(i - NM) * 2 + q++] = o; } }
   if (!load()) newWorld(20261227u, 0);
+  applyChoices();
 }
 
 void Game::newWorld(uint32_t sd, int pal) {
@@ -128,6 +129,7 @@ void Game::loadHome0() {
     cells[i] = c;
     geo[i * 4] = c.n.x; geo[i * 4 + 1] = c.n.y; geo[i * 4 + 2] = c.n.z; geo[i * 4 + 3] = c.h;
   }
+  sites.clear(); for (const Lake& l : home->lakes) digHome(l);
   // Posti in cui potra' crescere un albero.
   sites.clear();
   for (int i = 0; i < NV; i++) {
@@ -220,7 +222,7 @@ void Game::simulate(float dt) {
     c.scorch = clampf(c.scorch - dt * .016f, 0, 1);
     if (c.h < .25f && tide > .002f) { const float q = dot(c.n, tn); if (c.h < tide * (1.5f * q * q - .5f) * (1 - smooth(.05f, .25f, c.h))) c.m = std::max(c.m, .55f); }  // la marea bagna la riva
     c.m = clampf(c.m, 0, 1);
-    const float cap = (1 - smooth(.45f, .80f, c.h) * .85f) * lifeCap(localTemp(temp, c.n.y, c.h));
+    const float cap = (1 - smooth(.45f, .80f, c.h) * .85f) * lifeCap(localTemp(temp, c.n.y, c.h) + bias[i]);
     if (c.m > .22f && c.sun > .09f && c.scorch < .35f)
       c.life += dt * (.020f + .23f * nl) * std::max(0.f, cap - c.life) * std::min(1.f, c.m * 1.6f) * std::min(1.f, c.sun * 2.2f);
     else if (c.m < .10f && c.life > .28f) c.life -= dt * .010f;
@@ -292,7 +294,8 @@ void Game::updateHands(float dt) {
         float pinch = 1 - sat((len(h.j[J_THUMB + 3] - h.j[J_INDEX + 4]) - .016f) / .034f);
         float curl = (len(h.j[J_MIDDLE + 4] - h.j[J_PALM]) + len(h.j[J_RING + 4] - h.j[J_PALM])) * .5f;
         float fist = 1 - sat((curl - .045f) / .045f);
-        h.grab = std::max(pinch, fist);
+        const float out = len(h.j[J_INDEX + 4] - h.j[J_PALM]);  // indice teso e altre dita chiuse: sta puntando, non afferra
+        h.grab = std::max(pinch, fist * (1 - smooth(.076f, .094f, out)));
         // Pugno: anche l'indice e' chiuso sul palmo. Nel pizzico l'indice resta fuori, comunque stiano le altre dita.
         h.fist = fist > .62f && len(h.j[J_INDEX + 4] - h.j[J_PALM]) < .072f;
         if (!i.sure) { h.fist = false; h.grab = h.held ? 1.f : 0.f; }  // non prende niente di nuovo, e cio' che teneva resta
@@ -472,7 +475,7 @@ void Game::updateTrees(float dt) {
   bool moving = false;
   for (Site& s : sites) {
     const Cell& c = cells[s.cell];
-    const int kind = floraFor(home->g, localTemp(home->temp, c.n.y, c.h), c.h, std::fmod(s.rot * .37f + s.size, 1.f), s.base);
+    const int kind = floraFor(home->g, localTemp(home->temp, c.n.y, c.h) + bias[s.cell], c.h, std::fmod(s.rot * .37f + s.size, 1.f), s.base);
     if (s.g < .02f) s.type = (uint8_t)kind;
     float want = !s.blocked && c.life > s.thr * .92f && c.scorch < .3f && s.type == kind ? sat(.55f + (c.life - s.thr) * 1.8f) : 0.f;
     if (s.g < .02f && want > 0) {
@@ -717,7 +720,8 @@ void Game::updateParticles(float dt) {
 // ================================================================ racconto
 
 void Game::say(const char* t, const char* s, float dur, int id) {
-  if (msg.id == id && msg.t < msg.dur) return;
+  if (calm && (id < 401 || id > 410)) return;  // chi vuole silenzio vede solo le risposte ai pulsanti
+  if (msg.id == id && msg.t < msg.dur && (id < 401 || id > 410 || msg.text == t)) return;  // le risposte ai pulsanti si aggiornano sempre
   msg.text = t; msg.sub = s; msg.t = 0; msg.dur = dur; msg.id = id;
 }
 
@@ -753,6 +757,7 @@ void Game::updateStory(float dt) {
   const int W[9][2] = {{L_CARESS, 8}, {L_SEA, 9}, {L_SAPLING, 12}, {L_RIVER, 10}, {L_PRINT, 11}, {L_SHELL, 13}, {L_CRUSH, 0}, {L_NIGHT, 5}, {L_TIME, 4}}, G[7][2] = {{L_DUST, 2}, {L_TUFT, 1}, {L_FLOCK, 14}, {L_MOON, 3}, {L_TIME, 4}, {L_CROSS, 6}, {L_UNIVERSE, 7}};
   if (level == WORLD && lifeAvg > .10f) { for (auto& k : W) if (undone(k[0])) { guidePage = k[1]; guide(); return; } }
   if (level == GALAXY) for (auto& k : G) if (undone(k[0])) { guidePage = k[1]; guide(); return; }
+  for (int k = 0; k < FOUND_COUNT; k++) { const int i = (scoreAt + k) % FOUND_COUNT; const bool here = level == GALAXY ? i >= F_BANDS && i <= F_INKMOVE : i < F_BANDS; if (here && !(found >> i & 1)) { scoreAt = i + 1; say("PROVA QUESTO", howTo(i), 7, 420); idleT = -40; return; } }
 }
 
 void Game::update(const FrameInput& fi) {
@@ -764,7 +769,7 @@ void Game::update(const FrameInput& fi) {
   toHead = norm(head - planetPos);
   time += dt; worldTime += dt; trailT += dt * std::min(timeK, 10.f);
   if (!in.canRoom) draw.room = 0;
-  const float room = wantRoom && in.canRoom ? 1.f : 0.f;
+  const float room = wantRoom && in.canRoom ? (starry ? .45f : 1.f) : 0.f;
   draw.room += (room - draw.room) * damp(3.5f, dt);
   if (std::fabs(draw.room - room) < .002f) draw.room = room;
   draw.flash = std::max(0.f, draw.flash - dt * 1.6f);
@@ -774,6 +779,8 @@ void Game::update(const FrameInput& fi) {
   updateGestures(dt);
   updateGrab(dt);
   updateNature(dt);
+  updateWonders(dt);
+  updateChoices(dt);
   if (introT >= 0) {  // si apre un portale e il mondo ne esce
     const V3 from = calmPos + rot(frame, {0, .10f, -.75f}); const float was = introT; introT += dt;
     if (was < .05f && introT >= .05f) openPortal(from, .34f, ICE, VIOLET, 2.2f);
@@ -853,7 +860,7 @@ void Game::drawText(const std::string& s, V3 center, V3 right, V3 up, float size
 
 void Game::drawHand(const Hand& h) {
   if (!h.active || in.flat) return;
-  V3 c = mix(ICE, h.kind == K_NONE ? WARM : V3{1, .95f, .8f}, h.grab);
+  V3 c = mix(handColor(), h.kind == K_NONE ? WARM : V3{1, .95f, .8f}, h.grab);
   auto seg = [&](int a, int b) { line(h.j[a], h.j[b], .0032f, c, .55f); };
   const int root[5] = {J_THUMB, J_INDEX, J_MIDDLE, J_RING, J_LITTLE}, n[5] = {4, 5, 5, 5, 5};
   for (int f = 0; f < 5; f++) {
@@ -879,7 +886,7 @@ void Game::buildDraw() {
   if (home) { d.skin = skinOf(*home, planetPos); if (level == WORLD) d.skin.life = sat(lifeAvg * 1.6f); }
   const float near = 1 - smooth(0, .75f, gal), far = smooth(0, 1, gal);  // da vicino il mondo ha il suo piccolo sole; nella galassia c'e' una stella vera
   const V3 star = lightCol(); d.starCol = star;
-  if (far > 0) for (const Body& b : bodies()) if (b.type == B_STAR || b.type == B_HOLE || b.type == B_PULSAR) { d.sun = mix(d.sun, b.p, far); d.sunK = mixf(d.sunK, .46f, far); break; }
+  if (far > 0) for (const Body& b : bodies()) if (b.type == B_STAR || b.type == B_HOLE || b.type == B_PULSAR) { d.sun = mix(d.sun, b.p, far); d.sunK = mixf(d.sunK, .46f * (1 + .55f * sat(flareT)), far); break; }
   drawGalaxy(); drawInk(); drawSky(); drawExtras();
   const bool sys = near > .02f;  // sole, luna, nuvole e il resto del piccolo sistema attorno al mondo in mano
 
@@ -894,6 +901,7 @@ void Game::buildDraw() {
       V3 col = mix(P.lush, P.grass, s.type == M_PALM || s.type == M_CACTUS ? .75f : s.type == M_ROUND ? .45f : s.type >= M_MUSH && s.type <= M_SPIRA ? .9f : .08f) * s.tint * (s.type >= M_MUSH && s.type <= M_SPIRA ? 1.35f : 1.f);
       if (s.blossom) col = mix(lin(1, .66f, .80f), lin(1, .90f, .95f), s.tint.x - .7f);
       if (s.type >= M_CACTUS) k *= 1.15f;
+      if (s.type == M_BAOBAB) { k *= 1.75f; col = mix(P.lush, P.grass, .35f) * s.tint; } else if (s.type == M_WILLOW) { k *= 1.40f; col = mix(P.lush, P.grass, .60f) * s.tint * 1.1f; } else if (s.type == M_BAMBOO) { k *= 1.35f; col = mix(P.lush, P.grass, .70f) * s.tint * 1.15f; }
       Inst in1 = makeInst(s.n * s.r, t * k, s.n * k, b * k, col); in1.e[0] = s.n.x; in1.e[1] = s.n.y; in1.e[2] = s.n.z; d.planet[s.type].push_back(in1);
     }
     for (const Village& v : villages) for (const House& h : v.houses) {
@@ -916,7 +924,7 @@ void Game::buildDraw() {
     float k = size * r;
     d.world[m].push_back(makeInst(toWorld(y * alt), x * k, y * k, z * k, tint, emis));
   };
-  if (level == WORLD) for (const Boat& b : boats) place(M_BOAT, b.n, b.dir, 1.006f + .003f * std::sin(time * 2 + b.n.x * 20), .062f, b.tint);
+  if (level == WORLD) for (const Boat& b : boats) place(M_BOAT, b.n, b.dir, 1.006f + .003f * std::sin(time * 2 + b.n.x * 20) + .022f * b.rock * std::fabs(std::sin(time * 7)), .062f, b.tint);
   if (level == WORLD) for (const Balloon& b : balloons) {
     place(M_BALLOON, b.n, b.drift, 1.05f + b.alt, .105f * sat(b.t * .5f), b.tint);
     point(toWorld(rot(pq, b.n) * (1.05f + b.alt + .025f)), r * .05f, WARM, .35f + .25f * std::sin(b.t * 3));
@@ -953,6 +961,7 @@ void Game::buildDraw() {
   const V3 cr[4] = {{.5f, .4f, .7f}, {-.6f, .2f, .6f}, {.1f, -.6f, .7f}, {-.2f, .7f, .5f}};
   for (V3 c : cr) { V3 n = norm(c); float k = mr * .30f; d.world[M_BALL].push_back(makeInst(mw + n * (mr * .80f), {k, 0, 0}, {0, k, 0}, {0, 0, k}, {.62f, .62f, .72f}, 0, .1f)); }
   point(mw, mr * 2.4f, ICE, .10f);
+  if (level == WORLD && home && home->moonGreen > 0) drawGreenMoon(mw, mr, home->moonGreen, home->moonCol);
   // Nuvole
   const float puff[14][4] = {{0, .02f, 0, .20f}, {.19f, -.01f, .05f, .165f}, {-.20f, 0, -.04f, .170f}, {.10f, .11f, -.07f, .145f}, {-.09f, .12f, .06f, .150f}, {.06f, -.02f, .17f, .145f}, {-.05f, -.02f, -.18f, .145f},
                              {.33f, -.04f, 0, .105f}, {-.34f, -.03f, .03f, .110f}, {-.15f, -.02f, .15f, .125f}, {.18f, 0, -.14f, .125f}, {.01f, .19f, -.01f, .105f}, {-.25f, .07f, .05f, .105f}, {.25f, .07f, -.03f, .105f}};
@@ -1012,6 +1021,8 @@ void Game::buildDraw() {
   }
   if (crush > 0) ring(planetPos, toHead, r * (1.9f - .9f * crush), .003f, {1, 1, 1}, sat(crush * 2));
   drawNature();
+  drawWonders();
+  drawChoices();
   drawMenu();
   // Testo: dietro e sopra il pianeta, rivolto verso gli occhi
   if (!msg.text.empty() && msg.t < msg.dur) {

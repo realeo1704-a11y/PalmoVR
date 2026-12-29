@@ -14,6 +14,9 @@ void audioRustle(float level, float pan);
 // Un mondo appoggiato all'orecchio. k = quanto e' vicino, side = -1 sinistro / +1 destro; il resto dice com'e' fatto (0..1), root in Hz.
 struct ShellSound { float k = 0, side = 1, sea = 0, wind = 0, life = 0, warm = 0, lava = 0, ice = 0, root = 110, mode = 0; };
 void audioShell(const ShellSound& s);
+// Atmosfera della musica (0 notte calma, 1 alba, 2 abissi, 3 danza) e volume generale (0..1).
+void audioMood(int m);
+void audioVolume(float v); void audioBed(float v);
 // Respiro della galassia (0..1).
 void audioMode(float galaxy);
 // Dal thread audio: stereo interleaved.

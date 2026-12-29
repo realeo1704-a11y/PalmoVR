@@ -34,7 +34,10 @@ std::string Game::worldName(uint32_t sd) {
 int Game::floraFor(const Genes& g, float t, float h, float rnd, int base) const {
   if (g.flora > 0 && rnd < .62f) return g.flora == 1 ? M_MUSH : g.flora == 2 ? M_CRYST : g.flora == 3 ? M_SPIRA : M_MUSH + (int)(rnd * 100) % 3;
   if (t < -.16f) return M_CONIFER;
+  if (t > .32f && t < .60f && rnd > .70f) return M_BAOBAB;
   if (t > .46f) return M_CACTUS;
+  if (t > .18f && t < .42f && rnd < .34f) return M_BAMBOO;
+  if (base == M_WILLOW) return M_WILLOW;
   if (t > .27f) return rnd < .75f ? M_PALM : M_ROUND;
   return base >= 0 ? base : h > .26f ? M_CONIFER : M_ROUND;
 }
@@ -90,7 +93,7 @@ void Game::miniStep(World& w, float dt) {
     if (k) nl /= k;
     c.m += ((coast ? wet + .16f : wet) - c.m) * dt * (c.m < wet ? .014f : .010f);
     if (nl > .10f && c.m < .5f) c.m += (.5f - c.m) * dt * .10f * std::min(1.f, nl * 2);  // il bosco si porta dietro la sua pioggia
-    const float cap = (1 - smooth(.45f, .80f, c.h) * .85f) * lifeCap(localTemp(temp, ico.v[i].y, c.h));
+    const float cap = (1 - smooth(.45f, .80f, c.h) * .85f) * lifeCap(localTemp(temp, ico.v[i].y, c.h) + (w.oases.empty() ? 0.f : oasisAt(w, ico.v[i])));
     float l = c.life;
     if (c.m > .20f && l < cap) l += dt * (.0055f + .24f * nl) * (cap - l) * std::min(1.f, c.m * 1.7f);
     else if (l > cap) l += (cap - l) * dt * .10f;
@@ -119,7 +122,7 @@ void Game::updateMini(World& w, float dt) {
   if (n) for (const River& r : w.rivers) for (size_t i = 0; i < r.p.size(); i += 2) { MCell& c = w.c[(size_t)nearestMini(r.p[i], 0)]; if (c.h > 0) c.m = std::max(c.m, .7f); }  // le rive restano verdi
   w.sprouted = 0;
   for (MTree& t : w.trees) {
-    const MCell& c = w.c[t.cell]; const float lt = localTemp(w.temp, ico.v[t.cell].y, c.h); const int want = floraFor(w.g, lt, c.h, t.thr * 1.6f - .4f, -1);
+    const MCell& c = w.c[t.cell]; const float lt = localTemp(w.temp, ico.v[t.cell].y, c.h) + oasisAt(w, ico.v[t.cell]); const int want = floraFor(w.g, lt, c.h, t.thr * 1.6f - .4f, -1);
     if (t.g < .02f) t.type = (uint8_t)want;
     const float goal = c.life > t.thr * .8f && t.type == want ? sat(.6f + c.life * .6f) : 0.f;  // se il clima cambia, il bosco lascia il posto a un altro
     t.g += (goal - t.g) * damp(goal > t.g ? .9f : .6f, dt); w.sprouted += t.g > .3f;
@@ -150,9 +153,7 @@ void Game::updateClimate(float dt) {
   }
   if (gal > .01f || level != WORLD) for (Body& b : bodies()) {
     if (!b.w || (b.id == homeId && level == WORLD)) continue;
-    float best = 0, lum = 1, dist = .50f;
-    for (const Body& s : bodies()) if (s.type == B_STAR || s.type == B_HOLE || s.type == B_PULSAR) { const float L = s.type == B_STAR ? (1.35f + .5f * (s.col.z - s.col.x)) * (s.r / .052f) * (1 + .08f * s.food) : .45f, d = len(s.p - b.p), f = L / (d * d); if (f > best) { best = f; lum = L; dist = d; } }
-    b.w->temp += ((best > 0 ? heat(.50f * std::sqrt(std::max(.1f, lum)), dist) : -1.3f) - b.w->temp) * k * .6f;  // le orbite ovali fanno media
+    b.w->temp += (tempAt(b.p) - b.w->temp) * k * .6f;  // le orbite ovali fanno media
     b.w->tide *= std::exp(-dt);
     for (const Body& m : bodies()) if (m.type == B_MOON && m.parent == b.id) { b.w->tideN = rot(conj(b.q), norm(m.p - b.p)); b.w->tide = std::max(b.w->tide, .075f); }
   }
@@ -215,6 +216,7 @@ PlanetSkin Game::skinOf(const World& w, V3 C) const {
   PlanetSkin k; k.pal = paletteOf(w.g); k.temp = w.temp; k.life = sat(w.life * 1.6f);
   k.glow = hue(w.g.glow) * .85f; k.tide = w.tideN; k.tideAmp = w.tide;
   for (int i = 0; i < 2; i++) { k.cov[i] = w.covN[i]; k.covK[i] = w.cov[i]; }
+  for (int i = 0; i < 4 && i < (int)w.oases.size(); i++) { k.oasis[i] = w.oases[(size_t)i].n; k.oasisK[i] = w.oases[(size_t)i].k; }
   (void)C; return k;
 }
 
@@ -228,13 +230,15 @@ void Game::drawMini(const Body& b, V3 p, float r) {
   auto lit = [&](V3 n, float& dark) { float c = 0; for (int i = 0; i < 2; i++) c = std::max(c, w.cov[i] * smooth(.05f, .7f, dot(n, w.covN[i]))); const float s = smooth(-.12f, .20f, dot(n, L)) * (1 - .95f * c); dark = std::max(c, (1 - smooth(-.12f, .16f, dot(n, L))) * .08f); return .12f + .88f * s; };
   auto plant = [&](MeshId mesh, V3 n, float h, float size, float turn, V3 col) {
     const V3 y = rot(b.q, n); float dark; const float s = lit(y, dark); const V3 t = rot(axisAngle(y, turn), perp(y)), z = cross(t, y);
-    const float white = smooth(-.30f, -.46f, localTemp(w.temp, n.y, .1f)) * .6f;
+    const float white = smooth(-.30f, -.46f, localTemp(w.temp, n.y, .1f) + oasisAt(w, n)) * .6f;
     V3 c = mix(col, V3{.86f, .92f, 1}, white) * s; const float glow = dark * .55f; c = mix(c, m.skin.glow * .8f + col * .2f, glow);
     d.world[mesh].push_back(makeInst(p + y * (r * (1 + terrainDisp(h) - .004f)), t * (size * r), y * (size * r), z * (size * r), c, glow > .05f ? glow : 0));
   };
-  for (const MTree& t : w.trees) if (t.g > .04f) { const V3 n = ico.v[t.cell]; const int f = t.type; plant((MeshId)f, n, w.c[t.cell].h, .092f * t.size * t.g, t.rot, mix(P.lush, P.grass, f == M_PALM || f == M_CACTUS ? .7f : f == M_ROUND ? .45f : f >= M_MUSH ? .85f : .08f) * (f >= M_MUSH && f <= M_SPIRA ? 1.35f : 1.f)); }
+  for (const MTree& t : w.trees) if (t.g > .04f) { const V3 n = ico.v[t.cell]; const int f = t.type; plant((MeshId)f, n, w.c[t.cell].h, .092f * t.size * t.g * (f == M_BAOBAB ? 1.6f : f == M_WILLOW || f == M_BAMBOO ? 1.3f : 1.f), t.rot, mix(P.lush, P.grass, f == M_PALM || f == M_CACTUS ? .7f : f == M_ROUND ? .45f : f >= M_MUSH ? .85f : .08f) * (f >= M_MUSH && f <= M_SPIRA ? 1.35f : 1.f)); }
   if (w.giant > .01f && w.giantCell >= 0) { const float g = smooth(0, 1, w.giant); plant((MeshId)w.giantType, ico.v[w.giantCell], w.c[w.giantCell].h, 1.40f * g * (1 + .015f * std::sin(time * 1.3f + w.seed)), (float)(w.seed % 6), w.giantType == M_BLOOM ? hue(w.g.leaf + .92f) * .8f + V3{.25f, .2f, .22f} : mix(P.lush, P.grass, .4f) * 1.1f); }
   for (const Plant& k : w.plants) if (k.g > .02f) plant((MeshId)k.type, k.n, w.c[(size_t)nearestMini(k.n)].h, (k.type == M_GIANT ? .40f : .26f) * k.size * smooth(0, 1, k.g), k.rot, plantTint(w, k));
+  for (const Plant& k : w.plants) for (int i = 0; i < (int)k.kids; i++) { const V3 n = kidN(k, i); const float h = w.c[(size_t)nearestMini(n)].h; if (h > .005f) plant(M_ROUND, n, h, .11f, i * 1.3f, plantTint(w, k)); }
+  for (const Ring& k : w.rings) for (size_t i = 0; i < k.p.size(); i++) { const float h = w.c[(size_t)nearestMini(k.p[i])].h; if (h > .003f) plant(M_MUSH, k.p[i], h, .085f * k.g, i * 2.f, i & 1 ? V3{.98f, .36f, .32f} : V3{.80f, .60f, .98f}); }
   int at = 0; for (const Print& k : w.prints) for (size_t i = 0; i < k.p.size(); i += 2) { at = nearestMini(k.p[i], at); plant(M_FLOWER, k.p[i], std::max(0.f, w.c[(size_t)at].h), .085f * smooth(0, 1, k.g), i * 2.4f, hue(k.hue * .5f + .85f) * .7f + V3{.35f, .30f, .32f}); }
   if (!w.rivers.empty()) { if (w.newRib) { buildRibbon(w, false, w.rib); w.newRib = false; } pourRibbon(w.rib, p, b.q, r); }
   // Qualche nuvoletta: piu' il mondo e' vivo, piu' ne ha

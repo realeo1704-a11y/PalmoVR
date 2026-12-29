@@ -22,7 +22,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 B = os.path.join(ROOT, "build")
-SIM = ["audio", "galaxy", "game", "gestures", "hands", "ico", "nature", "save", "sky", "worlds"]  # senza grafica: e' quello che provano i test
+SIM = ["audio", "choices", "galaxy", "game", "gestures", "hands", "ico", "nature", "save", "sky", "wonders", "worlds"]  # senza grafica: e' quello che provano i test
 GAME = SIM + ["meshes", "render"]
 CXX = ["-std=c++17", "-O2", "-Wall", "-Wextra", "-Wno-unused-parameter", "-Wno-missing-field-initializers"]
 NT = os.name == "nt"
@@ -110,7 +110,8 @@ def test():
     js = os.path.join(out, "test.js")
     run(cc + ["-O2"] + safe + objs + ["-o", js, "-sALLOW_MEMORY_GROWTH=1", "-sENVIRONMENT=node", "-sEXIT_RUNTIME=1", "-sNODERAWFS=1"], env)
     names = sys.argv[2:] or ["mondo", "presa", "partita", "bigbang", "mani", "comfort", "audio", "menu", "crescita", "trapianto", "clima", "palmi", "incrocio", "galassia", "nebulosa", "disegno", "vecchi",
-                             "dasolo", "mare", "fiumi", "carezza", "impronta", "albero", "stormi", "orecchio", "vuota", "caso"]
+                             "dasolo", "mare", "fiumi", "carezza", "impronta", "albero", "stormi", "orecchio", "vuota", "caso",
+                             "puntare", "onde", "laghi", "boschi", "oasi", "cascate", "galassia2", "disegno2"]
 
     def one(n):  # ogni prova nel suo processo e nella sua cartella: indipendenti, quindi in parallelo
         d = os.path.join(out, "run_" + n)

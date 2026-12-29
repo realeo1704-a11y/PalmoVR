@@ -16,7 +16,9 @@ constexpr unsigned QN = 128;
 Ev ring[QN];
 std::atomic<unsigned> qw{0}, qr{0};
 
-std::atomic<float> aRain{0}, aRainPan{0}, aMet{0}, aMetPan{0}, aRum{0}, aLife{0}, aVill{0}, aGal{0}, aRus{0}, aRusPan{0};
+std::atomic<float> aRain{0}, aRainPan{0}, aMet{0}, aMetPan{0}, aRum{0}, aLife{0}, aVill{0}, aGal{0}, aRus{0}, aRusPan{0}, aVol{1};
+std::atomic<int> aMood{0};
+float sVol = 1, bed = 1; double stepAt = 0; int stepN = 0, moodNow = 0;
 std::atomic<float> aShell[10];
 
 struct Voice { int type = -1; float t = 0, freq = 0, amp = 0, l = 0, r = 0, p1 = 0, p2 = 0, lp = 0; };
@@ -37,15 +39,15 @@ Comb combs[2][4];
 Allp allps[2][2];
 
 // Progressione in Re: Dmaj9, Bm9, Gmaj9, Asus.
-const float CH[4][5] = {{146.83f, 220.f, 277.18f, 329.63f, 369.99f},
-                        {123.47f, 220.f, 277.18f, 293.66f, 369.99f},
-                        {98.f, 196.f, 246.94f, 293.66f, 369.99f},
-                        {110.f, 220.f, 246.94f, 293.66f, 329.63f}};
+const float CHM[4][4][5] = {
+    {{146.83f, 220.f, 277.18f, 329.63f, 369.99f}, {123.47f, 220.f, 277.18f, 293.66f, 369.99f}, {98.f, 196.f, 246.94f, 293.66f, 369.99f}, {110.f, 220.f, 246.94f, 293.66f, 329.63f}},      // notte calma
+    {{146.83f, 293.66f, 369.99f, 440.f, 587.33f}, {98.f, 293.66f, 392.f, 493.88f, 587.33f}, {123.47f, 293.66f, 369.99f, 493.88f, 554.37f}, {110.f, 277.18f, 329.63f, 440.f, 554.37f}},      // alba
+    {{61.74f, 123.47f, 185.f, 246.94f, 293.66f}, {49.f, 98.f, 196.f, 246.94f, 293.66f}, {73.42f, 146.83f, 220.f, 277.18f, 369.99f}, {55.f, 110.f, 220.f, 246.94f, 329.63f}},                // abissi
+    {{123.47f, 246.94f, 293.66f, 369.99f, 440.f}, {98.f, 246.94f, 293.66f, 392.f, 493.88f}, {146.83f, 220.f, 293.66f, 369.99f, 440.f}, {110.f, 220.f, 277.18f, 329.63f, 440.f}}};          // danza
 float padPh[5][3];
 float padF[5];
 float padLp[2] = {0, 0};
 double songT = 0;
-int lastStep = -1;
 float sRain, sRainPan, sMet, sMetPan, sRum, sLife, sVill, rainLp, rainHp, rumLp, metPh, metLp;
 float master = 0;
 float sGal, galPh[3], galLp, sRus, sRusPan, rusLp;
@@ -163,10 +165,12 @@ void audioInit(float sr) {
     for (int i = 0; i < 4; i++) combs[c][i].n = std::min(2999, (int)(cl[i] * sr / 48000.f) + c * 37);
     for (int i = 0; i < 2; i++) allps[c][i].n = std::min(899, (int)(al[i] * sr / 48000.f) + c * 19);
   }
-  for (int i = 0; i < 5; i++) padF[i] = CH[0][i];
+  for (int i = 0; i < 5; i++) padF[i] = CHM[0][0][i];
 }
 
+int audioCount[32]; float audioLast[32];  // quanti suoni di ogni tipo, per le prove
 void audioEvent(Sfx type, float freq, float amp, float pan) {
+  audioCount[(int)type & 31]++; audioLast[(int)type & 31] = freq;
   unsigned w = qw.load(std::memory_order_relaxed);
   if (w - qr.load(std::memory_order_acquire) >= QN) return;  // coda piena: evento perso, mai bloccare
   ring[w % QN] = {type, freq, amp, pan};
@@ -178,6 +182,9 @@ void audioLevels(float rain, float rainPan, float meteor, float meteorPan, float
 }
 
 void audioMode(float galaxy) { aGal = galaxy; }
+void audioMood(int m) { aMood = m; }
+void audioVolume(float v) { aVol = v; }
+void audioBed(float v) { bed = v; }  // solo per girare il video: musica spenta, suoni accesi
 void audioRustle(float level, float pan) { aRus = level; aRusPan = pan; }
 void audioShell(const ShellSound& s) { const float v[10] = {s.k, s.side, s.sea, s.wind, s.life, s.warm, s.lava, s.ice, s.root, s.mode}; for (int i = 0; i < 10; i++) aShell[i] = v[i]; }
 
@@ -190,6 +197,7 @@ void audioRender(float* out, int frames) {
   }
   const float k = 1.f / (SR * .12f);
   const float tR = aRain, tRP = aRainPan, tM = aMet, tMP = aMetPan, tU = aRum, tL = aLife, tV = aVill, tG = aGal, tS = aRus, tSP = aRusPan;
+  const float tVol = aVol; const int mood = aMood & 3; const float (*CH)[5] = CHM[mood]; static const double STEP[4] = {.34375, .25, .56, .17}; static const float DENS[4] = {1.f, 1.15f, .60f, 1.35f}; if (mood != moodNow) { moodNow = mood; stepAt = songT; }
   float tSh[10]; for (int i = 0; i < 10; i++) tSh[i] = aShell[i];
 
   for (int n = 0; n < frames; n++) {
@@ -201,14 +209,14 @@ void audioRender(float* out, int frames) {
 
     // Carillon: piu' il pianeta e' vivo, piu' la musica si riempie di note.
     const int chord = (int)(songT / 11.0) & 3;
-    const int step = (int)(songT / .34375);
-    if (step != lastStep) {
-      lastStep = step;
-      float dens = (.06f + sLife * .62f) * (1 - .6f * sGal);
-      if ((noise() * .5f + .5f) < dens) {
+    if (songT >= stepAt) {
+      stepAt = songT + STEP[mood]; const int step = ++stepN;
+      float dens = (.06f + sLife * .62f) * (1 - .6f * sGal) * DENS[mood];
+      if (bed > .5f && (noise() * .5f + .5f) < dens) {
         int note = (int)((noise() * .5f + .5f) * 4.99f);
         float f = CH[chord][note] * (((noise() > .2f) && note < 3) ? 4.f : 2.f);
-        startVoice(SFX_PLUCK, f, .05f + .05f * (noise() * .5f + .5f), noise() * .8f);
+        startVoice(mood == 3 ? SFX_MARIMBA : mood == 2 ? SFX_CHIME : SFX_PLUCK, mood == 2 ? f * 2 : f, (mood == 3 ? .10f : mood == 2 ? .03f : .05f) + .05f * (noise() * .5f + .5f), noise() * .8f);
+        if (mood == 3 && step % 4 == 0) startVoice(SFX_MARIMBA, CH[chord][0] * 2, .14f, 0);
       }
       if (sVill > .5f && step % 8 == 0) startVoice(SFX_PLUCK, CH[chord][0], .11f, -.15f);
       if (sVill > 2.5f && step % 8 == 5) startVoice(SFX_PLUCK, CH[chord][2], .07f, .25f);
@@ -228,7 +236,7 @@ void audioRender(float* out, int frames) {
       float a = osc(padPh[i][0], padF[i]), b = osc(padPh[i][1], padF[i] * 1.0035f), c = osc(padPh[i][2], padF[i] * .4988f);
       pl += (a + c * .5f) * trem; pr += (b + c * .5f) * trem;
     }
-    float padAmp = .020f + .014f * sLife;
+    float padAmp = (.020f + .014f * sLife) * bed;
     padLp[0] += (pl - padLp[0]) * .2f; padLp[1] += (pr - padLp[1]) * .2f;
     L += padLp[0] * padAmp; R += padLp[1] * padAmp;
     sl += padLp[0] * padAmp * .6f; sr += padLp[1] * padAmp * .6f;
@@ -261,7 +269,7 @@ void audioRender(float* out, int frames) {
     for (int i = 0; i < 4; i++) { wl += combs[0][i].run(sl, .84f); wr += combs[1][i].run(sr, .84f); }
     for (int i = 0; i < 2; i++) { wl = allps[0][i].run(wl); wr = allps[1][i].run(wr); }
     L += wl * .22f; R += wr * .22f;
-    out[n * 2] = std::tanh(L * 1.5f * master) * .9f;
-    out[n * 2 + 1] = std::tanh(R * 1.5f * master) * .9f;
+    smoothTo(sVol, tVol, k); out[n * 2] = std::tanh(L * 1.5f * master) * .9f * sVol;
+    out[n * 2 + 1] = std::tanh(R * 1.5f * master) * .9f * sVol;
   }
 }

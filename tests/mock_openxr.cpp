@@ -236,6 +236,7 @@ static bool step() {
   roomBtn = (f >= 340 && f < 346) || (f >= 756 && f < 762);  // un pulsante qualsiasi apre il menu del palmo
   if (f == 365 && game.btns.size() < 4) fail("i pulsanti del palmo non sono comparsi");
   touch(B_ROOM, 370);
+  if (f == 398) { if (!game.starry || !game.wantRoom) fail("il pulsante STELLATA doveva mescolare stanza e stelle"); game.press(B_ROOM); }
   if (f == 575 && (game.wantRoom || passStarted)) fail("il pulsante COSMO doveva spegnere le telecamere");
   if (f == 530) { controllers = false; extraEvents.push_back(1); }
   if (f == 570 && !(handsUsed && game.hand[0].joints && game.hand[1].joints)) fail("mani nude non usate");
